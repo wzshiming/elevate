@@ -162,12 +162,16 @@ func shellExecuteInfoFor(exe string, args []string) (shellExecuteInfo, error) {
 	return info, nil
 }
 
-// Launch runs exe with args elevated after the user approves the UAC prompt, which it waits for and which ctx cannot cancel once shown; ctx bounds the returned Proc's Wait.
+// Launch runs exe with args elevated after the user approves the UAC prompt, which it waits for and which ctx cannot cancel once shown; ctx bounds the returned Proc's Wait. It hands the shell the absolute path of exe, found in the caller's PATH when exe is a bare name.
 func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	info, err := shellExecuteInfoFor(exe, args)
+	path, err := resolve(exe)
+	if err != nil {
+		return nil, err
+	}
+	info, err := shellExecuteInfoFor(path, args)
 	if err != nil {
 		return nil, err
 	}

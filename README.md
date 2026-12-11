@@ -14,6 +14,8 @@ go get github.com/wzshiming/elevate
 
 `IsElevated` reports whether the process already has administrator privileges. Otherwise `Launch` starts the helper behind the prompt and `Proc.Wait` reports how it ended: nil on exit code 0, `ErrDenied` when the user declined, `*ExitError` for any other non-zero exit, and `ctx.Err()` when the ctx passed to `Launch` ends first. `Wait` may be called repeatedly and concurrently; every call returns the first one's result. On linux, darwin and windows a ctx that is already done makes `Launch` return `ctx.Err()` without prompting.
 
+`Launch` resolves `exe` before it prompts: a bare name is looked up in the caller's `PATH` (never in the working directory), a relative path is taken from the caller's working directory, and the launcher is handed the absolute result. On linux and darwin a path that does not exist fails right there, with an error wrapping `fs.ErrNotExist`.
+
 ```go
 if elevate.IsElevated() {
 	// Already root or administrator: do the privileged work in-process.
@@ -55,6 +57,7 @@ default:
 - Cancelling ctx kills only the launcher (pkexec or osascript); a helper already running as root is not killed.
 - On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown cannot be cancelled.
 - On Linux a denial is recognised by pkexec's exit code together with its English message on standard error; any other exit 126 or 127 is an `ExitError`, including pkexec's own 127 when the helper does not exist or no authentication agent is running.
+- Do not rely on the helper running in the caller's working directory or seeing its environment: pkexec and `do shell script` start it from another directory with a minimal environment. Only `exe` is made absolute, so pass absolute paths in `args`.
 - The helper's standard output is discarded; of its standard error only the last 64 KiB are kept for `ExitError.Stderr`, so a long-running helper that logs there costs a fixed amount of memory.
 
 ## License
