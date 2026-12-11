@@ -65,7 +65,7 @@ func TestLaunchCmdFallsBackToLaterPkexec(t *testing.T) {
 func TestLaunchWithoutPkexecIsUnsupported(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "pkexec")
 	ttPkexecPaths(t, missing)
-	p, err := Launch(t.Context(), "/x/app", nil)
+	p, err := Launch(t.Context(), "/bin/sh", nil)
 	if p != nil || !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), missing) {
 		t.Errorf("Launch = %v, %v; want nil and errors.ErrUnsupported naming %s", p, err, missing)
 	}

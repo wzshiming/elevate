@@ -45,6 +45,22 @@ func TestWaitReportsExitCodeAndTrimmedStderr(t *testing.T) {
 	}
 }
 
+func TestLaunchFailsWithoutPromptingWhenHelperIsMissing(t *testing.T) {
+	p, err := Launch(t.Context(), filepath.Join(t.TempDir(), "missing"), nil)
+	if p != nil || !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "elevate: ") {
+		t.Errorf("Launch = %v, %v; want nil and a wrapped fs.ErrNotExist", p, err)
+	}
+}
+
+func TestLaunchWithDoneCtxReturnsCtxErrBeforeLookingForHelper(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	p, err := Launch(ctx, filepath.Join(t.TempDir(), "missing"), nil)
+	if p != nil || err != context.Canceled {
+		t.Errorf("Launch = %v, %v; want nil, context.Canceled", p, err)
+	}
+}
+
 func TestStartFailureIsWrapped(t *testing.T) {
 	p, err := start(t.Context(), exec.Command(filepath.Join(t.TempDir(), "missing")), classify)
 	if p != nil || !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "elevate: ") {
