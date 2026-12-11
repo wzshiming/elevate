@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ttPkexecPaths makes paths the only places pkexec is looked for until the test ends.
@@ -106,5 +107,94 @@ func TestClassifyOtherExitReportsCodeAndTrimmedStderr(t *testing.T) {
 	err := classify(1, "  tun-helper: create tun: operation not permitted\n")
 	if want := (ExitError{1, "tun-helper: create tun: operation not permitted"}); !errors.As(err, &ee) || *ee != want {
 		t.Errorf("classify = %#v, want *ExitError %#v", err, want)
+	}
+}
+
+// ttFakePkexec installs script as the only pkexec, so that Launch runs end to end without a prompt.
+func ttFakePkexec(t *testing.T, script string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "pkexec")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ttPkexecPaths(t, path)
+}
+
+// ttGranted is a pkexec that authorizes at once and becomes the helper, as the real one does.
+const ttGranted = `exec "$@"`
+
+func TestLaunchReturnsNilWhenHelperExitsZero(t *testing.T) {
+	ttFakePkexec(t, ttGranted)
+	p, err := Launch(t.Context(), "/bin/sh", []string{"-c", "exit 0"})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := p.Wait(); err != nil {
+		t.Errorf("Wait = %v, want nil", err)
+	}
+}
+
+func TestLaunchPassesExeAndArgsToHelperUnchanged(t *testing.T) {
+	ttFakePkexec(t, ttGranted)
+	out := filepath.Join(t.TempDir(), "args")
+	args := []string{"-c", `printf '%s\n' "$@" > "$0"`, out, "a b", `c"d`, "e'f", "$HOME"}
+	p, err := Launch(t.Context(), "/bin/sh", args)
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := p.Wait(); err != nil {
+		t.Fatalf("Wait = %v, want nil", err)
+	}
+	got, err := os.ReadFile(out)
+	if want := "a b\nc\"d\ne'f\n$HOME\n"; err != nil || string(got) != want {
+		t.Errorf("helper saw args %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestLaunchReportsHelperExitCodeAndStderr(t *testing.T) {
+	ttFakePkexec(t, ttGranted)
+	p, err := Launch(t.Context(), "/bin/sh", []string{"-c", "echo out; echo boom >&2; exit 3"})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	var ee *ExitError
+	err = p.Wait()
+	if want := (ExitError{3, "boom"}); !errors.As(err, &ee) || *ee != want {
+		t.Errorf("Wait = %#v, want *ExitError %#v", err, want)
+	}
+}
+
+func TestLaunchReportsDismissedPromptAsErrDenied(t *testing.T) {
+	ttFakePkexec(t, "echo 'Error executing command as another user: Request dismissed' >&2; exit 126")
+	marker := filepath.Join(t.TempDir(), "ran")
+	p, err := Launch(t.Context(), "/bin/sh", []string{"-c", "touch " + marker})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := p.Wait(); !errors.Is(err, ErrDenied) {
+		t.Errorf("Wait = %v, want ErrDenied", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the helper ran although the prompt was dismissed")
+	}
+}
+
+func TestLaunchCancelledWhilePromptingReturnsCtxErr(t *testing.T) {
+	// A pkexec still waiting for the password: nothing has been started as root yet.
+	ttFakePkexec(t, "exec sleep 30")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	p, err := Launch(ctx, "/bin/sh", []string{"-c", "exit 0"})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	time.AfterFunc(100*time.Millisecond, cancel)
+	begin := time.Now()
+	err = p.Wait()
+	if elapsed := time.Since(begin); elapsed > time.Second {
+		t.Errorf("Wait took %v after cancel, want under 1s", elapsed)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Wait = %v, want context.Canceled", err)
 	}
 }
