@@ -12,7 +12,7 @@ go get github.com/wzshiming/elevate
 
 ## Usage
 
-`IsElevated` reports whether the process already has administrator privileges. Otherwise `Launch` starts the helper behind the prompt and `Proc.Wait` reports how it ended: nil on exit code 0, `ErrDenied` when the user declined, `*ExitError` for any other non-zero exit, and `ctx.Err()` when the ctx passed to `Launch` ends first. On linux, darwin and windows a ctx that is already done makes `Launch` return `ctx.Err()` without prompting.
+`IsElevated` reports whether the process already has administrator privileges. Otherwise `Launch` starts the helper behind the prompt and `Proc.Wait` reports how it ended: nil on exit code 0, `ErrDenied` when the user declined, `*ExitError` for any other non-zero exit, and `ctx.Err()` when the ctx passed to `Launch` ends first. `Wait` may be called repeatedly and concurrently; every call returns the first one's result. On linux, darwin and windows a ctx that is already done makes `Launch` return `ctx.Err()` without prompting.
 
 ```go
 if elevate.IsElevated() {
@@ -55,7 +55,7 @@ default:
 - Cancelling ctx kills only the launcher (pkexec or osascript); a helper already running as root is not killed.
 - On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown cannot be cancelled.
 - On Linux a helper that itself exits 126 or 127 is indistinguishable from a denial.
-- The helper's standard output is discarded; its standard error is captured in full, without a size cap, into `ExitError.Stderr`.
+- The helper's standard output is discarded; of its standard error only the last 64 KiB are kept for `ExitError.Stderr`, so a long-running helper that logs there costs a fixed amount of memory.
 
 ## License
 

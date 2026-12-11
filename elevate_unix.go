@@ -3,12 +3,12 @@
 package elevate
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
 )
 
 // IsElevated reports whether the process runs as root.
@@ -32,19 +32,22 @@ func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
 type cmdProc struct {
 	ctx      context.Context
 	cmd      *exec.Cmd
-	stderr   bytes.Buffer
+	stderr   tail
 	classify func(code int, stderr string) error
 	// done closes once the launcher is reaped and its stderr fully read; err then holds cmd.Wait's result.
 	done chan struct{}
 	err  error
+	// once runs wait for the first Wait call; res is what every call reports.
+	once sync.Once
+	res  error
 }
 
-// start runs cmd with stdout discarded and stderr captured unless ctx is already done, and reaps it in the background.
+// start runs cmd with stdout discarded and the end of stderr captured unless ctx is already done, and reaps it in the background.
 func start(ctx context.Context, cmd *exec.Cmd, classify func(code int, stderr string) error) (Proc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	p := &cmdProc{ctx: ctx, cmd: cmd, classify: classify, done: make(chan struct{})}
+	p := &cmdProc{ctx: ctx, cmd: cmd, stderr: tail{limit: stderrLimit}, classify: classify, done: make(chan struct{})}
 	cmd.Stdout = nil
 	cmd.Stderr = &p.stderr
 	if err := cmd.Start(); err != nil {
@@ -58,7 +61,13 @@ func start(ctx context.Context, cmd *exec.Cmd, classify func(code int, stderr st
 }
 
 // Wait returns ctx.Err() as soon as ctx is done before the launcher exits; the launcher is then killed, but a helper it already started as root cannot be and keeps running.
+// Later calls return the first call's result.
 func (p *cmdProc) Wait() error {
+	p.once.Do(func() { p.res = p.wait() })
+	return p.res
+}
+
+func (p *cmdProc) wait() error {
 	select {
 	case <-p.done:
 	case <-p.ctx.Done():
