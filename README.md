@@ -12,7 +12,7 @@ go get github.com/wzshiming/elevate
 
 ## Usage
 
-`IsElevated` reports whether the process already has administrator privileges. Otherwise `Launch` starts the helper behind the prompt and `Proc.Wait` reports how it ended: nil on exit code 0, `ErrDenied` when the user declined, `*ExitError` for any other non-zero exit, and `ctx.Err()` when the ctx passed to `Launch` ends first. `Wait` may be called repeatedly and concurrently; every call returns the first one's result. On linux, darwin and windows a ctx that is already done makes `Launch` return `ctx.Err()` without prompting.
+`IsElevated` reports whether the process already has administrator privileges. Otherwise `Launch` starts the helper behind the prompt and `Proc.Wait` reports how it ended: nil on exit code 0, `ErrDenied` when the user declined, `*ExitError` for any other non-zero exit, and `ctx.Err()` when the ctx passed to `Launch` ends first. `Wait` may be called repeatedly and concurrently; every call returns the first one's result. On linux, freebsd, darwin and windows a ctx that is already done makes `Launch` return `ctx.Err()` without prompting.
 
 ```go
 if elevate.IsElevated() {
@@ -45,13 +45,14 @@ default:
 | GOOS | `IsElevated` | `Launch` | Denial (`ErrDenied`) | `ExitError` |
 | --- | --- | --- | --- | --- |
 | linux | euid 0 | `/usr/bin/pkexec <exe> <args…>` | `Wait`: pkexec exits 126 or 127 | `Code` is the exit code, `Stderr` the trimmed standard error |
+| freebsd | euid 0 | `/usr/local/bin/pkexec <exe> <args…>` | as on linux | as on linux |
 | darwin | euid 0 | `/usr/bin/osascript` running `do shell script … with administrator privileges` | `Wait`: AppleScript error -128 ("User canceled") | `Code` and `Stderr` parsed from osascript's `execution error: <message> (<N>)`; otherwise osascript's own exit code and standard error |
 | windows | elevated process token | `ShellExecuteEx` with verb `runas` (UAC), hidden window; returns once the prompt is answered | `Launch`: `ERROR_CANCELLED` (1223) | `Code` is the exit code; `Stderr` is always empty |
 | other | euid 0 (false without an euid) | always fails with an error wrapping `errors.ErrUnsupported` | — | — |
 
 ## Limits
 
-- On Linux pkexec is taken from `/usr/bin` or, for NixOS, from `/run/wrappers/bin`, never from `PATH`; when neither has it `Launch` fails with an error wrapping `errors.ErrUnsupported`.
+- pkexec is never taken from `PATH`: on Linux it must be in `/usr/bin` or, for NixOS, in `/run/wrappers/bin`, on FreeBSD in `/usr/local/bin`, where the polkit port installs it. When it is not there `Launch` fails with an error wrapping `errors.ErrUnsupported`.
 - Cancelling ctx kills only the launcher (pkexec or osascript); a helper already running as root is not killed.
 - On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown cannot be cancelled.
 - On Linux a helper that itself exits 126 or 127 is indistinguishable from a denial.
