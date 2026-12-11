@@ -16,7 +16,7 @@ import (
 
 func TestShellExecuteInfoRunsExeAsAdministrator(t *testing.T) {
 	args := []string{"tun-helper", "127.0.0.1:1", "a b"}
-	info, err := shellExecuteInfoFor(`C:\x y\app.exe`, args)
+	info, err := shellExecuteInfoFor(`C:\x y\app.exe`, args, options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +31,19 @@ func TestShellExecuteInfoRunsExeAsAdministrator(t *testing.T) {
 	}
 	if info.fMask != seeMaskNoCloseProcess|seeMaskNoAsync|seeMaskFlagNoUI || info.show != windows.SW_HIDE {
 		t.Errorf("fMask, show = %#x, %d, want a hidden process handle without UI", info.fMask, info.show)
+	}
+}
+
+func TestShellExecuteInfoTakesOwnerWindowAndVisibilityFromOptions(t *testing.T) {
+	info, err := shellExecuteInfoFor(`C:\x\app.exe`, nil, newOptions([]Option{WithParentWindow(0x1234), WithVisibleWindow(), WithPrompt("ignored")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.hwnd != 0x1234 {
+		t.Errorf("hwnd = %#x, want 0x1234", info.hwnd)
+	}
+	if info.show != windows.SW_SHOWNORMAL {
+		t.Errorf("show = %d, want SW_SHOWNORMAL", info.show)
 	}
 }
 
@@ -67,7 +80,7 @@ func TestOwnerWindowIsNoneOrTheForegroundWindow(t *testing.T) {
 }
 
 func TestShellExecuteInfoIsOwnedByOwnerWindow(t *testing.T) {
-	info, err := shellExecuteInfoFor(`C:\x\app.exe`, nil)
+	info, err := shellExecuteInfoFor(`C:\x\app.exe`, nil, options{})
 	if err != nil {
 		t.Fatal(err)
 	}

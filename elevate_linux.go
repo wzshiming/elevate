@@ -22,8 +22,8 @@ func findPkexec() (string, error) {
 	return "", fmt.Errorf("elevate: no pkexec at %s: %w", strings.Join(pkexecPaths, " or "), errors.ErrUnsupported)
 }
 
-// launchCmd returns, unstarted, the pkexec command that asks for administrator privileges and runs exe with args as root.
-func launchCmd(ctx context.Context, exe string, args []string) (*exec.Cmd, error) {
+// launchCmd returns, unstarted, the pkexec command that asks for administrator privileges and runs exe with args as root; no option applies to pkexec.
+func launchCmd(ctx context.Context, exe string, args []string, _ options) (*exec.Cmd, error) {
 	pkexec, err := findPkexec()
 	if err != nil {
 		return nil, err

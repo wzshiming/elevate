@@ -17,8 +17,8 @@ func IsElevated() bool {
 	return os.Geteuid() == 0
 }
 
-// Launch starts exe with args as root behind the system's administrator prompt, or returns ctx.Err() without starting anything when ctx is already done. It hands the launcher the absolute path of exe, found in the caller's PATH when exe is a bare name, and fails without prompting when no such file exists. Where the launcher itself is not installed it returns an error wrapping errors.ErrUnsupported.
-func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
+// Launch starts exe with args as root behind the system's administrator prompt, adjusted by opts, or returns ctx.Err() without starting anything when ctx is already done. It hands the launcher the absolute path of exe, found in the caller's PATH when exe is a bare name, and fails without prompting when no such file exists. Where the launcher itself is not installed it returns an error wrapping errors.ErrUnsupported.
+func Launch(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -26,7 +26,7 @@ func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd, err := launchCmd(ctx, path, args)
+	cmd, err := launchCmd(ctx, path, args, newOptions(opts))
 	if err != nil {
 		return nil, err
 	}

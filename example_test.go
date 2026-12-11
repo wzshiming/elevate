@@ -32,3 +32,13 @@ func ExampleLaunch() {
 		fmt.Println(err)
 	}
 }
+
+// No Output comment, so it never runs.
+func ExampleWithPrompt() {
+	proc, err := elevate.Launch(context.Background(), "/usr/local/bin/helper", []string{"install"},
+		elevate.WithPrompt("My App needs to install its network helper."))
+	if err == nil {
+		err = proc.Wait()
+	}
+	fmt.Println(err)
+}

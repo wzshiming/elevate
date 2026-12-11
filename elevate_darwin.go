@@ -10,20 +10,23 @@ import (
 
 var appleQuote = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
-// appleScript runs exe with args as root once the user approves the administrator prompt.
-func appleScript(exe string, args []string) string {
+// appleScript runs exe with args as root once the user approves the administrator prompt, which shows prompt unless that is empty.
+func appleScript(exe string, args []string, prompt string) string {
 	var b strings.Builder
 	_, _ = b.WriteString(`do shell script quoted form of "` + appleQuote.Replace(exe) + `"`)
 	for _, a := range args {
 		_, _ = b.WriteString(` & " " & quoted form of "` + appleQuote.Replace(a) + `"`)
+	}
+	if prompt != "" {
+		_, _ = b.WriteString(` with prompt "` + appleQuote.Replace(prompt) + `"`)
 	}
 	_, _ = b.WriteString(` with administrator privileges`)
 	return b.String()
 }
 
 // launchCmd returns, unstarted, the osascript command that asks for administrator privileges and runs exe with args as root.
-func launchCmd(ctx context.Context, exe string, args []string) (*exec.Cmd, error) {
-	return exec.CommandContext(ctx, "/usr/bin/osascript", "-e", appleScript(exe, args)), nil
+func launchCmd(ctx context.Context, exe string, args []string, o options) (*exec.Cmd, error) {
+	return exec.CommandContext(ctx, "/usr/bin/osascript", "-e", appleScript(exe, args, o.prompt)), nil
 }
 
 // classify explains a non-zero osascript exit, given its exit code and standard error.

@@ -42,6 +42,21 @@ default:
 
 `ExitError.Error()` reads `elevate: helper exited <Code>: <Stderr>`, without the `: <Stderr>` part when `Stderr` is empty.
 
+## Options
+
+`Launch` takes any number of options after `args`; each one is ignored on the systems it does not apply to.
+
+```go
+proc, err := elevate.Launch(ctx, "/usr/local/bin/helper", []string{"install"},
+	elevate.WithPrompt("My App needs to install its network helper."))
+```
+
+| Option | Applies to | Effect |
+| --- | --- | --- |
+| `WithPrompt(text)` | darwin | The sentence shown above the password field, instead of the default naming osascript |
+| `WithParentWindow(hwnd)` | windows | The window that owns the UAC prompt, so the prompt opens in front of it; without it the caller's own window is used when that is in the foreground |
+| `WithVisibleWindow()` | windows | Shows the helper's window, which is otherwise hidden; needed by a helper with its own user interface |
+
 ## Platforms
 
 | GOOS | `IsElevated` | `Launch` | Denial (`ErrDenied`) | `ExitError` |

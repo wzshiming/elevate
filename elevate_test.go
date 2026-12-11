@@ -33,3 +33,23 @@ func TestErrDeniedText(t *testing.T) {
 		t.Errorf("ErrDenied = %q, want %q", got, want)
 	}
 }
+
+func TestNewOptionsWithoutOptionsIsZero(t *testing.T) {
+	if got := newOptions(nil); got != (options{}) {
+		t.Errorf("newOptions(nil) = %+v, want the zero value", got)
+	}
+}
+
+func TestNewOptionsAppliesEachOption(t *testing.T) {
+	got := newOptions([]Option{WithPrompt("why"), WithParentWindow(7), WithVisibleWindow()})
+	if want := (options{prompt: "why", parentWindow: 7, visibleWindow: true}); got != want {
+		t.Errorf("newOptions = %+v, want %+v", got, want)
+	}
+}
+
+func TestNewOptionsLaterOptionWinsAndNilIsSkipped(t *testing.T) {
+	got := newOptions([]Option{WithPrompt("first"), nil, WithPrompt("second")})
+	if want := (options{prompt: "second"}); got != want {
+		t.Errorf("newOptions = %+v, want %+v", got, want)
+	}
+}
