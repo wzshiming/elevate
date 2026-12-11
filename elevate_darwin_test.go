@@ -2,7 +2,11 @@ package elevate
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -46,5 +50,67 @@ func TestClassifyReportsOsascriptErrorNumberAndMessage(t *testing.T) {
 				t.Errorf("classify = %#v, want *ExitError %#v", err, tc.want)
 			}
 		})
+	}
+}
+
+// ttOsascript runs script through the real osascript the way Launch does and returns what Wait reports; the scripts given ask for no privileges, so nothing prompts.
+func ttOsascript(t *testing.T, script string) error {
+	t.Helper()
+	p, err := start(t.Context(), exec.CommandContext(t.Context(), "/usr/bin/osascript", "-e", script), classify)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	return p.Wait()
+}
+
+// ttUnprivileged returns the script Launch would run for exe and args, minus the request for administrator privileges.
+func ttUnprivileged(t *testing.T, exe string, args []string) string {
+	t.Helper()
+	script, found := strings.CutSuffix(appleScript(exe, args), " with administrator privileges")
+	if !found {
+		t.Fatalf("appleScript = %s, want it to end by asking for administrator privileges", appleScript(exe, args))
+	}
+	return script
+}
+
+func TestOsascriptRunsGeneratedScriptWithArgsUnchanged(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "args")
+	args := []string{"-c", `printf '%s\n' "$@" > "$0"`, out, "a b", `c"d`, "e'f", `g\h`, "$HOME", "世界"}
+	if err := ttOsascript(t, ttUnprivileged(t, "/bin/sh", args)); err != nil {
+		t.Fatalf("Wait = %v, want nil", err)
+	}
+	got, err := os.ReadFile(out)
+	if want := "a b\nc\"d\ne'f\ng\\h\n$HOME\n世界\n"; err != nil || string(got) != want {
+		t.Errorf("helper saw args %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestOsascriptHelperFailureIsExitErrorWithItsCodeAndStderr(t *testing.T) {
+	var ee *ExitError
+	err := ttOsascript(t, ttUnprivileged(t, "/bin/sh", []string{"-c", "echo out; echo boom >&2; exit 3"}))
+	if want := (ExitError{3, "boom"}); !errors.As(err, &ee) || *ee != want {
+		t.Errorf("Wait = %#v, want *ExitError %#v", err, want)
+	}
+}
+
+func TestOsascriptSilentHelperFailureKeepsItsCode(t *testing.T) {
+	var ee *ExitError
+	if err := ttOsascript(t, ttUnprivileged(t, "/bin/sh", []string{"-c", "exit 3"})); !errors.As(err, &ee) || ee.Code != 3 {
+		t.Errorf("Wait = %#v, want *ExitError with Code 3", err)
+	}
+}
+
+func TestOsascriptUserCanceledIsDenied(t *testing.T) {
+	// What dismissing the administrator prompt raises.
+	if err := ttOsascript(t, "error number -128"); !errors.Is(err, ErrDenied) {
+		t.Errorf("Wait = %#v, want ErrDenied", err)
+	}
+}
+
+func TestOsacompileAcceptsPrivilegedScript(t *testing.T) {
+	script := appleScript("/Applications/My App.app/x", []string{"tun-helper", `/tmp/a'b"c\d/s`})
+	out, err := exec.CommandContext(t.Context(), "/usr/bin/osacompile", "-o", filepath.Join(t.TempDir(), "launch.scpt"), "-e", script).CombinedOutput()
+	if err != nil {
+		t.Errorf("osacompile rejected the script: %v\n%s\n%s", err, out, script)
 	}
 }
