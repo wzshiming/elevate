@@ -1,0 +1,11 @@
+// Lets USER run anything through pkexec without a password, except a program named elevate-e2e-denied, which is refused.
+// Install it with USER replaced by the account that runs the e2e tests; it must never be installed on a machine anyone relies on.
+polkit.addRule(function(action, subject) {
+	if (action.id != "org.freedesktop.policykit.exec" || subject.user != "USER") {
+		return polkit.Result.NOT_HANDLED;
+	}
+	if (/\/elevate-e2e-denied$/.test(action.lookup("program"))) {
+		return polkit.Result.NO;
+	}
+	return polkit.Result.YES;
+});
