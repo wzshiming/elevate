@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,66 @@ func TestWinProcWaitReturnsCtxErrWhenCancelled(t *testing.T) {
 	if d := returned.Sub(<-cancelled); d > time.Second {
 		t.Errorf("Wait returned %v after cancel, want within 1s", d)
 	}
+}
+
+// ttPipe returns a pipe's two ends; reading r fails with ERROR_BROKEN_PIPE exactly when w, the only handle to the write end, is closed.
+func ttPipe(t *testing.T) (r, w windows.Handle) {
+	t.Helper()
+	if err := windows.CreatePipe(&r, &w, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { windows.CloseHandle(r) })
+	return r, w
+}
+
+// ttClosed reports, once it is known, whether the write end of the pipe read through r was closed.
+func ttClosed(r windows.Handle) <-chan error {
+	closed := make(chan error, 1)
+	go func() {
+		var n uint32
+		closed <- windows.ReadFile(r, make([]byte, 1), &n, nil)
+	}()
+	return closed
+}
+
+func TestWinProcDroppedWithoutWaitClosesHandle(t *testing.T) {
+	r, w := ttPipe(t)
+	closed := ttClosed(r)
+	// The handle only has to be one whose closing can be observed; nothing waits on it as a process.
+	newWinProc(context.Background(), w)
+	deadline := time.After(10 * time.Second)
+	for {
+		runtime.GC()
+		select {
+		case err := <-closed:
+			if !errors.Is(err, windows.ERROR_BROKEN_PIPE) {
+				t.Errorf("read = %v, want ERROR_BROKEN_PIPE from the closed write end", err)
+			}
+			return
+		case <-deadline:
+			t.Fatal("handle still open 10s after its Proc was dropped")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func TestWinProcKeepsHandleOpenWhileReferenced(t *testing.T) {
+	r, w := ttPipe(t)
+	closed := ttClosed(r)
+	p := newWinProc(context.Background(), w)
+	for range 5 {
+		runtime.GC()
+	}
+	select {
+	case err := <-closed:
+		t.Errorf("handle closed (read = %v) although its Proc is still referenced", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	p.h.close()
+	if err := <-closed; !errors.Is(err, windows.ERROR_BROKEN_PIPE) {
+		t.Errorf("read after close = %v, want ERROR_BROKEN_PIPE", err)
+	}
+	runtime.KeepAlive(p)
 }
 
 func TestLaunchWithDoneCtxReturnsCtxErr(t *testing.T) {

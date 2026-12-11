@@ -41,16 +41,29 @@ var procShellExecuteExW = windows.NewLazySystemDLL("shell32.dll").NewProc("Shell
 // IsElevated reports whether the process token is elevated.
 func IsElevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
 
+// procHandle is a process handle that is closed once however often close is asked for.
+type procHandle struct {
+	h    windows.Handle
+	once sync.Once
+}
+
+func (h *procHandle) close() {
+	h.once.Do(func() { windows.CloseHandle(h.h) })
+}
+
 // winProc is a process launched by Launch; it owns the process handle.
 type winProc struct {
 	ctx  context.Context
-	h    windows.Handle
+	h    *procHandle
 	once sync.Once
 	err  error
 }
 
+// newWinProc takes over h, which Wait closes, or the garbage collector once the Proc is dropped without a Wait.
 func newWinProc(ctx context.Context, h windows.Handle) *winProc {
-	return &winProc{ctx: ctx, h: h}
+	p := &winProc{ctx: ctx, h: &procHandle{h: h}}
+	runtime.AddCleanup(p, (*procHandle).close, p.h)
+	return p
 }
 
 // Wait waits for the process to exit or for ctx to be done, whichever comes first, and then closes the process handle; a done ctx does not terminate the elevated process, which keeps running.
@@ -58,7 +71,7 @@ func newWinProc(ctx context.Context, h windows.Handle) *winProc {
 func (p *winProc) Wait() error {
 	p.once.Do(func() {
 		p.err = p.wait()
-		windows.CloseHandle(p.h)
+		p.h.close()
 	})
 	return p.err
 }
@@ -81,7 +94,7 @@ func (p *winProc) wait() error {
 		}
 	}()
 
-	event, err := windows.WaitForMultipleObjects([]windows.Handle{p.h, done}, false, windows.INFINITE)
+	event, err := windows.WaitForMultipleObjects([]windows.Handle{p.h.h, done}, false, windows.INFINITE)
 	if err != nil {
 		return fmt.Errorf("elevate: WaitForMultipleObjects: %w", err)
 	}
@@ -89,7 +102,7 @@ func (p *winProc) wait() error {
 		return p.ctx.Err()
 	}
 	var code uint32
-	if err := windows.GetExitCodeProcess(p.h, &code); err != nil {
+	if err := windows.GetExitCodeProcess(p.h.h, &code); err != nil {
 		return fmt.Errorf("elevate: GetExitCodeProcess: %w", err)
 	}
 	if code != 0 {
