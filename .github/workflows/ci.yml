@@ -52,3 +52,27 @@ jobs:
           GOOS=openbsd GOARCH=amd64 go vet ./...
           CGO_ENABLED=0 GOOS=windows GOARCH=386 go build ./...
           GOOS=windows GOARCH=386 go vet ./...
+
+  e2e:
+    # Real prompts, answered by the system: polkit approves through a rule on linux, and the runner's UAC needs no answer on windows. darwin is left out, since its prompt wants a person to type a password.
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Install pkexec and the polkit rule
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkexec polkitd
+          sed "s/\"USER\"/\"$(id -un)\"/" e2e/testdata/50-elevate-e2e.rules | sudo tee /etc/polkit-1/rules.d/50-elevate-e2e.rules
+          sudo systemctl restart polkit
+          echo ELEVATE_E2E_DENY=1 >> "$GITHUB_ENV"
+      - name: Test
+        env:
+          ELEVATE_E2E: "1"
+        run: go test ./e2e -v -count=1
