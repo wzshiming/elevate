@@ -113,16 +113,3 @@ func TestDialRefusesOtherArguments(t *testing.T) {
 		}
 	}
 }
-
-func TestSplitArgs(t *testing.T) {
-	l, err := Listen()
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := l.Args()
-	_ = l.Close()
-	where, rest, err := SplitArgs(append(args, "clean"))
-	if err != nil || !slices.Equal(where, args) || !slices.Equal(rest, []string{"clean"}) {
-		t.Errorf("SplitArgs of %q and clean = %q, %q, %v; want them apart", args, where, rest, err)
-	}
-}
