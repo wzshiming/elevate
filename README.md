@@ -48,14 +48,14 @@ default:
 | --- | --- | --- | --- | --- |
 | linux | euid 0 | `/usr/bin/pkexec <exe> <args…>` | `Wait`: pkexec exits 126 saying `Request dismissed`, or 127 saying `Not authorized` | `Code` is the exit code, `Stderr` the trimmed standard error |
 | darwin | euid 0 | `/usr/bin/osascript` running `do shell script … with administrator privileges` | `Wait`: AppleScript error -128 ("User canceled") | `Code` and `Stderr` parsed from osascript's `execution error: <message> (<N>)`; otherwise osascript's own exit code and standard error |
-| windows | elevated process token | `ShellExecuteEx` with verb `runas` (UAC), hidden window; returns once the prompt is answered | `Launch`: `ERROR_CANCELLED` (1223) | `Code` is the exit code; `Stderr` is always empty |
+| windows | elevated process token | `ShellExecuteEx` with verb `runas` (UAC), hidden window; `Launch` returns at once and `Wait` waits for the prompt to be answered | `Wait`: `ERROR_CANCELLED` (1223) | `Code` is the exit code; `Stderr` is always empty |
 | other | euid 0 (false without an euid) | always fails with an error wrapping `errors.ErrUnsupported` | — | — |
 
 ## Limits
 
 - On Linux pkexec is taken from `/usr/bin` or, for NixOS, from `/run/wrappers/bin`, never from `PATH`; when neither has it `Launch` fails with an error wrapping `errors.ErrUnsupported`.
 - Cancelling ctx kills only the launcher (pkexec or osascript); a helper already running as root is not killed.
-- On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown cannot be cancelled.
+- On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown stays up: a helper the user approves after that still runs, with nobody waiting for it.
 - On Linux a denial is recognised by pkexec's exit code together with its English message on standard error; any other exit 126 or 127 is an `ExitError`, including pkexec's own 127 when the helper does not exist or no authentication agent is running.
 - Do not rely on the helper running in the caller's working directory or seeing its environment: pkexec and `do shell script` start it from another directory with a minimal environment. Only `exe` is made absolute, so pass absolute paths in `args`.
 - On linux and darwin a launcher that a signal kills for any reason other than ctx has no exit code; `Wait` then returns neither `ErrDenied` nor `*ExitError` but an error wrapping the `*exec.ExitError` that names the signal.
