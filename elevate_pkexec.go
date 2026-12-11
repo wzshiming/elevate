@@ -36,11 +36,25 @@ const (
 	pkexecNotAuthorized = "Error executing command as another user: Not authorized"
 )
 
+// pkexec says one of these on standard error, exiting 127, when it has nobody to put the prompt to: polkit cannot be reached, as in a container without the system bus, or no authentication agent runs in the session and there is no terminal for pkexec's own textual one, as in a service or over ssh without a tty.
+var pkexecCannotPrompt = []string{
+	"Error getting authority:",
+	"Error creating textual authentication agent:",
+	"Error executing command as another user: No authentication agent found.",
+}
+
 // classify explains a non-zero pkexec exit, given its exit code and standard error.
 func classify(code int, stderr string) error {
-	// pkexec exits 126 when the user dismisses the prompt and 127 when authorization fails; it also exits 127 when it cannot find or run exe.
+	// pkexec exits 126 when the user dismisses the prompt and 127 when authorization fails; it also exits 127 when it cannot find or run exe, or cannot prompt at all.
 	if code == 126 && strings.Contains(stderr, pkexecDismissed) || code == 127 && strings.Contains(stderr, pkexecNotAuthorized) {
 		return ErrDenied
+	}
+	if code == 127 {
+		for _, msg := range pkexecCannotPrompt {
+			if strings.Contains(stderr, msg) {
+				return fmt.Errorf("elevate: pkexec cannot prompt: %s: %w", strings.TrimSpace(stderr), errors.ErrUnsupported)
+			}
+		}
 	}
 	return &ExitError{Code: code, Stderr: strings.TrimSpace(stderr)}
 }
