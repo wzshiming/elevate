@@ -12,6 +12,7 @@ var ErrDenied = errors.New("elevate: administrator privileges denied")
 // Proc is a launched helper.
 type Proc interface {
 	// Wait blocks until the helper exits and releases its process resources; it returns nil on exit code 0, ErrDenied when the user declined the prompt, ctx.Err() when the ctx passed to Launch is done before the helper exits, and *ExitError on any other non-zero exit.
+	// Wait may be called more than once and from several goroutines at a time; every call returns what the first one did.
 	Wait() error
 }
 

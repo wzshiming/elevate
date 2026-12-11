@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
 )
 
 // IsElevated reports whether the process runs as root.
@@ -29,6 +30,9 @@ type cmdProc struct {
 	// done closes once the launcher is reaped and its stderr fully read; err then holds cmd.Wait's result.
 	done chan struct{}
 	err  error
+	// once runs wait for the first Wait call; res is what every call reports.
+	once sync.Once
+	res  error
 }
 
 // start runs cmd with stdout discarded and the end of stderr captured unless ctx is already done, and reaps it in the background.
@@ -50,7 +54,13 @@ func start(ctx context.Context, cmd *exec.Cmd, classify func(code int, stderr st
 }
 
 // Wait returns ctx.Err() as soon as ctx is done before the launcher exits; the launcher is then killed, but a helper it already started as root cannot be and keeps running.
+// Later calls return the first call's result.
 func (p *cmdProc) Wait() error {
+	p.once.Do(func() { p.res = p.wait() })
+	return p.res
+}
+
+func (p *cmdProc) wait() error {
 	select {
 	case <-p.done:
 	case <-p.ctx.Done():
