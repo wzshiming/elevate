@@ -39,7 +39,7 @@ func TestPkexecIsLookedForInFixedSystemDirectories(t *testing.T) {
 func TestLaunchCmdRunsPkexec(t *testing.T) {
 	pkexec := ttFile(t, "pkexec")
 	ttPkexecPaths(t, pkexec)
-	cmd, err := launchCmd(t.Context(), "/x/app", []string{"tun-helper", "/tmp/s"})
+	cmd, err := launchCmd(t.Context(), "/x/app", []string{"tun-helper", "/tmp/s"}, newOptions([]Option{WithPrompt("p"), WithParentWindow(1), WithVisibleWindow()}))
 	want := []string{pkexec, "/x/app", "tun-helper", "/tmp/s"}
 	if err != nil || !slices.Equal(cmd.Args, want) {
 		t.Errorf("launchCmd = %v, %v; want args %q", cmd, err, want)
@@ -49,7 +49,7 @@ func TestLaunchCmdRunsPkexec(t *testing.T) {
 func TestLaunchCmdPrefersEarlierPkexec(t *testing.T) {
 	first, second := ttFile(t, "pkexec"), ttFile(t, "pkexec")
 	ttPkexecPaths(t, first, second)
-	if cmd, err := launchCmd(t.Context(), "/x/app", nil); err != nil || cmd.Path != first {
+	if cmd, err := launchCmd(t.Context(), "/x/app", nil, options{}); err != nil || cmd.Path != first {
 		t.Errorf("launchCmd = %v, %v; want it to run %s", cmd, err, first)
 	}
 }
@@ -57,7 +57,7 @@ func TestLaunchCmdPrefersEarlierPkexec(t *testing.T) {
 func TestLaunchCmdFallsBackToLaterPkexec(t *testing.T) {
 	second := ttFile(t, "pkexec")
 	ttPkexecPaths(t, filepath.Join(t.TempDir(), "pkexec"), second)
-	if cmd, err := launchCmd(t.Context(), "/x/app", nil); err != nil || cmd.Path != second {
+	if cmd, err := launchCmd(t.Context(), "/x/app", nil, options{}); err != nil || cmd.Path != second {
 		t.Errorf("launchCmd = %v, %v; want it to run %s", cmd, err, second)
 	}
 }

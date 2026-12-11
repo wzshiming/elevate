@@ -173,8 +173,8 @@ func (p *winProc) waitExit() error {
 	return nil
 }
 
-// shellExecuteInfoFor describes running exe with args through the runas verb, hidden, returning the process handle and with the prompt owned by the caller's window if that is in the foreground.
-func shellExecuteInfoFor(exe string, args []string) (shellExecuteInfo, error) {
+// shellExecuteInfoFor describes running exe with args through the runas verb, returning the process handle. The prompt is owned by the window o names or else by the caller's window if that is in the foreground, and the process is hidden unless o shows it.
+func shellExecuteInfoFor(exe string, args []string, o options) (shellExecuteInfo, error) {
 	verb, err := windows.UTF16PtrFromString("runas")
 	if err != nil {
 		return shellExecuteInfo{}, err
@@ -187,20 +187,27 @@ func shellExecuteInfoFor(exe string, args []string) (shellExecuteInfo, error) {
 	if err != nil {
 		return shellExecuteInfo{}, err
 	}
+	owner := windows.HWND(o.parentWindow)
+	if owner == 0 {
+		owner = ownerWindow()
+	}
 	info := shellExecuteInfo{
 		fMask:      seeMaskNoCloseProcess | seeMaskNoAsync | seeMaskFlagNoUI,
-		hwnd:       ownerWindow(),
+		hwnd:       owner,
 		verb:       verb,
 		file:       file,
 		parameters: params,
 		show:       windows.SW_HIDE,
 	}
+	if o.visibleWindow {
+		info.show = windows.SW_SHOWNORMAL
+	}
 	info.cbSize = uint32(unsafe.Sizeof(info))
 	return info, nil
 }
 
-// Launch asks for exe to be run with args elevated and returns at once, or returns ctx.Err() without prompting when ctx is already done; the returned Proc's Wait reports whether the user approved the UAC prompt, which ctx cannot take down once shown, and how the process ended. It hands the shell the absolute path of exe, found in the caller's PATH when exe is a bare name.
-func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
+// Launch asks for exe to be run with args elevated, adjusted by opts, and returns at once, or returns ctx.Err() without prompting when ctx is already done; the returned Proc's Wait reports whether the user approved the UAC prompt, which ctx cannot take down once shown, and how the process ended. It hands the shell the absolute path of exe, found in the caller's PATH when exe is a bare name.
+func Launch(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -208,7 +215,7 @@ func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := shellExecuteInfoFor(path, args)
+	info, err := shellExecuteInfoFor(path, args, newOptions(opts))
 	if err != nil {
 		return nil, err
 	}

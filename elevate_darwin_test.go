@@ -11,17 +11,34 @@ import (
 )
 
 func TestAppleScriptQuotesEveryPath(t *testing.T) {
-	got := appleScript("/Applications/My App.app/x", []string{"tun-helper", `/tmp/a'b"c\d/s`})
+	got := appleScript("/Applications/My App.app/x", []string{"tun-helper", `/tmp/a'b"c\d/s`}, "")
 	const want = `do shell script quoted form of "/Applications/My App.app/x" & " " & quoted form of "tun-helper" & " " & quoted form of "/tmp/a'b\"c\\d/s" with administrator privileges`
 	if got != want {
 		t.Errorf("appleScript =\n%s\nwant\n%s", got, want)
 	}
 }
 
+func TestAppleScriptShowsQuotedPrompt(t *testing.T) {
+	got := appleScript("/x/app", []string{"install"}, `My "App" needs C:\ access`)
+	const want = `do shell script quoted form of "/x/app" & " " & quoted form of "install" with prompt "My \"App\" needs C:\\ access" with administrator privileges`
+	if got != want {
+		t.Errorf("appleScript =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestLaunchCmdPassesPromptToScript(t *testing.T) {
+	args := []string{"tun-helper", "/tmp/s"}
+	cmd, err := launchCmd(t.Context(), "/x/app", args, newOptions([]Option{WithPrompt("App needs a tunnel")}))
+	want := []string{"/usr/bin/osascript", "-e", appleScript("/x/app", args, "App needs a tunnel")}
+	if err != nil || !slices.Equal(cmd.Args, want) {
+		t.Errorf("launchCmd = %v, %v; want args %q", cmd, err, want)
+	}
+}
+
 func TestLaunchCmdRunsOsascriptWithAdministratorPrivileges(t *testing.T) {
 	args := []string{"tun-helper", "/tmp/s"}
-	cmd, err := launchCmd(t.Context(), "/x/app", args)
-	want := []string{"/usr/bin/osascript", "-e", appleScript("/x/app", args)}
+	cmd, err := launchCmd(t.Context(), "/x/app", args, options{})
+	want := []string{"/usr/bin/osascript", "-e", appleScript("/x/app", args, "")}
 	if err != nil || !slices.Equal(cmd.Args, want) {
 		t.Errorf("launchCmd = %v, %v; want args %q", cmd, err, want)
 	}
@@ -66,9 +83,9 @@ func ttOsascript(t *testing.T, script string) error {
 // ttUnprivileged returns the script Launch would run for exe and args, minus the request for administrator privileges.
 func ttUnprivileged(t *testing.T, exe string, args []string) string {
 	t.Helper()
-	script, found := strings.CutSuffix(appleScript(exe, args), " with administrator privileges")
+	script, found := strings.CutSuffix(appleScript(exe, args, ""), " with administrator privileges")
 	if !found {
-		t.Fatalf("appleScript = %s, want it to end by asking for administrator privileges", appleScript(exe, args))
+		t.Fatalf("appleScript = %s, want it to end by asking for administrator privileges", appleScript(exe, args, ""))
 	}
 	return script
 }
@@ -108,7 +125,7 @@ func TestOsascriptUserCanceledIsDenied(t *testing.T) {
 }
 
 func TestOsacompileAcceptsPrivilegedScript(t *testing.T) {
-	script := appleScript("/Applications/My App.app/x", []string{"tun-helper", `/tmp/a'b"c\d/s`})
+	script := appleScript("/Applications/My App.app/x", []string{"tun-helper", `/tmp/a'b"c\d/s`}, `My "App" needs C:\ access to 安装`)
 	out, err := exec.CommandContext(t.Context(), "/usr/bin/osacompile", "-o", filepath.Join(t.TempDir(), "launch.scpt"), "-e", script).CombinedOutput()
 	if err != nil {
 		t.Errorf("osacompile rejected the script: %v\n%s\n%s", err, out, script)

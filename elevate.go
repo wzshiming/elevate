@@ -30,3 +30,39 @@ func (e *ExitError) Error() string {
 	}
 	return msg + ": " + e.Stderr
 }
+
+// Option adjusts one Launch call; each documents the systems it has an effect on and is ignored on the others.
+type Option func(*options)
+
+// options is what the Options given to one Launch call add up to; the zero value is Launch without any.
+type options struct {
+	prompt        string
+	parentWindow  uintptr
+	visibleWindow bool
+}
+
+// newOptions applies opts in order, so a later Option overrides an earlier one of the same kind; nil Options are skipped.
+func newOptions(opts []Option) options {
+	var o options
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
+	return o
+}
+
+// WithPrompt replaces the sentence the darwin administrator prompt shows above its password field, which otherwise only says that osascript wants to make changes. An empty text keeps that default. Linux and windows word their prompt themselves.
+func WithPrompt(text string) Option {
+	return func(o *options) { o.prompt = text }
+}
+
+// WithParentWindow makes the window with handle hwnd, an HWND, the owner of the windows UAC prompt, so that the prompt opens in front of that window; without it, or with 0, the owner is the caller's own window when that is in the foreground. It has no effect on other systems.
+func WithParentWindow(hwnd uintptr) Option {
+	return func(o *options) { o.parentWindow = hwnd }
+}
+
+// WithVisibleWindow starts the helper with its window shown on windows, where Launch otherwise hides it; a helper with a user interface of its own needs this. It has no effect on other systems.
+func WithVisibleWindow() Option {
+	return func(o *options) { o.visibleWindow = true }
+}
