@@ -44,7 +44,7 @@ default:
 
 | GOOS | `IsElevated` | `Launch` | Denial (`ErrDenied`) | `ExitError` |
 | --- | --- | --- | --- | --- |
-| linux | euid 0 | `/usr/bin/pkexec <exe> <args…>` | `Wait`: pkexec exits 126 or 127 | `Code` is the exit code, `Stderr` the trimmed standard error |
+| linux | euid 0 | `/usr/bin/pkexec <exe> <args…>` | `Wait`: pkexec exits 126 saying `Request dismissed`, or 127 saying `Not authorized` | `Code` is the exit code, `Stderr` the trimmed standard error |
 | darwin | euid 0 | `/usr/bin/osascript` running `do shell script … with administrator privileges` | `Wait`: AppleScript error -128 ("User canceled") | `Code` and `Stderr` parsed from osascript's `execution error: <message> (<N>)`; otherwise osascript's own exit code and standard error |
 | windows | elevated process token | `ShellExecuteEx` with verb `runas` (UAC), hidden window; returns once the prompt is answered | `Launch`: `ERROR_CANCELLED` (1223) | `Code` is the exit code; `Stderr` is always empty |
 | other | euid 0 (false without an euid) | always fails with an error wrapping `errors.ErrUnsupported` | — | — |
@@ -54,7 +54,7 @@ default:
 - On Linux pkexec is taken from `/usr/bin` or, for NixOS, from `/run/wrappers/bin`, never from `PATH`; when neither has it `Launch` fails with an error wrapping `errors.ErrUnsupported`.
 - Cancelling ctx kills only the launcher (pkexec or osascript); a helper already running as root is not killed.
 - On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown cannot be cancelled.
-- On Linux a helper that itself exits 126 or 127 is indistinguishable from a denial.
+- On Linux a denial is recognised by pkexec's exit code together with its English message on standard error; any other exit 126 or 127 is an `ExitError`, including pkexec's own 127 when the helper does not exist or no authentication agent is running.
 - The helper's standard output is discarded; of its standard error only the last 64 KiB are kept for `ExitError.Stderr`, so a long-running helper that logs there costs a fixed amount of memory.
 
 ## License

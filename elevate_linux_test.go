@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -80,9 +81,22 @@ func TestLaunchWithDoneCtxReturnsCtxErrBeforeLookingForPkexec(t *testing.T) {
 }
 
 func TestWaitReportsPkexecDenialAsErrDenied(t *testing.T) {
-	for _, script := range []string{"exit 126", "exit 127"} {
+	for _, script := range []string{
+		"echo 'Error executing command as another user: Request dismissed' >&2; exit 126",
+		"echo 'Error executing command as another user: Not authorized' >&2; echo >&2; echo 'This incident has been reported.' >&2; exit 127",
+	} {
 		if err := ttRunSh(t, script); !errors.Is(err, ErrDenied) {
 			t.Errorf("Wait after %q = %v, want ErrDenied", script, err)
+		}
+	}
+}
+
+func TestWaitReportsHelperExit126Or127AsExitError(t *testing.T) {
+	for _, code := range []int{126, 127} {
+		var ee *ExitError
+		err := ttRunSh(t, "echo boom >&2; exit "+strconv.Itoa(code))
+		if want := (ExitError{code, "boom"}); !errors.As(err, &ee) || *ee != want {
+			t.Errorf("Wait = %#v, want *ExitError %#v", err, want)
 		}
 	}
 }
@@ -95,9 +109,29 @@ func TestWaitReportsOtherPkexecExitAsExitError(t *testing.T) {
 }
 
 func TestClassifyDismissedOrUnauthorizedIsDenied(t *testing.T) {
-	for _, code := range []int{126, 127} {
-		if err := classify(code, "Error executing command as another user: Request dismissed\n"); !errors.Is(err, ErrDenied) {
-			t.Errorf("classify(%d) = %v, want ErrDenied", code, err)
+	for _, tc := range []struct {
+		code   int
+		stderr string
+	}{
+		{126, "Error executing command as another user: Request dismissed\n"},
+		{127, "Error executing command as another user: Not authorized\n\nThis incident has been reported.\n"},
+	} {
+		if err := classify(tc.code, tc.stderr); !errors.Is(err, ErrDenied) {
+			t.Errorf("classify(%d, %q) = %v, want ErrDenied", tc.code, tc.stderr, err)
+		}
+	}
+}
+
+func TestClassifyPkexecFailureThatIsNoDenialIsExitError(t *testing.T) {
+	for _, stderr := range []string{
+		"Error accessing /x/app: No such file or directory\n",
+		"Cannot run program app: No such file or directory\n",
+		"Error executing command as another user: No authentication agent found.\n",
+	} {
+		var ee *ExitError
+		err := classify(127, stderr)
+		if want := (ExitError{127, strings.TrimSpace(stderr)}); !errors.As(err, &ee) || *ee != want {
+			t.Errorf("classify(127, %q) = %#v, want *ExitError %#v", stderr, err, want)
 		}
 	}
 }
@@ -107,6 +141,20 @@ func TestClassifyOtherExitReportsCodeAndTrimmedStderr(t *testing.T) {
 	err := classify(1, "  tun-helper: create tun: operation not permitted\n")
 	if want := (ExitError{1, "tun-helper: create tun: operation not permitted"}); !errors.As(err, &ee) || *ee != want {
 		t.Errorf("classify = %#v, want *ExitError %#v", err, want)
+	}
+}
+
+// pkexec checks that exe exists before it asks for authorization, so this never prompts.
+func TestLaunchMissingHelperIsNotDenied(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/pkexec"); err != nil {
+		t.Skip("needs /usr/bin/pkexec")
+	}
+	p, err := Launch(t.Context(), filepath.Join(t.TempDir(), "missing"), nil)
+	if err == nil {
+		err = p.Wait()
+	}
+	if err == nil || errors.Is(err, ErrDenied) {
+		t.Errorf("Launch and Wait = %#v, want an error other than ErrDenied", err)
 	}
 }
 
