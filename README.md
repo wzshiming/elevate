@@ -58,6 +58,7 @@ default:
 - On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown cannot be cancelled.
 - On Linux a denial is recognised by pkexec's exit code together with its English message on standard error; any other exit 126 or 127 is an `ExitError`, including pkexec's own 127 when the helper does not exist or no authentication agent is running.
 - Do not rely on the helper running in the caller's working directory or seeing its environment: pkexec and `do shell script` start it from another directory with a minimal environment. Only `exe` is made absolute, so pass absolute paths in `args`.
+- On linux and darwin a launcher that a signal kills for any reason other than ctx has no exit code; `Wait` then returns neither `ErrDenied` nor `*ExitError` but an error wrapping the `*exec.ExitError` that names the signal.
 - The helper's standard output is discarded; of its standard error only the last 64 KiB are kept for `ExitError.Stderr`, so a long-running helper that logs there costs a fixed amount of memory.
 
 ## License

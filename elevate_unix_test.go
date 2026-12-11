@@ -61,6 +61,15 @@ func TestLaunchWithDoneCtxReturnsCtxErrBeforeLookingForHelper(t *testing.T) {
 	}
 }
 
+func TestWaitReportsLauncherKilledBySignalAsItsOwnError(t *testing.T) {
+	err := ttRunSh(t, "kill -KILL $$")
+	var ee *ExitError
+	var killed *exec.ExitError
+	if errors.As(err, &ee) || !errors.As(err, &killed) || killed.Exited() || !strings.HasPrefix(err.Error(), "elevate: wait for sh: ") {
+		t.Errorf("Wait = %#v, want an error wrapping the signalled *exec.ExitError and no *ExitError", err)
+	}
+}
+
 func TestStartFailureIsWrapped(t *testing.T) {
 	p, err := start(t.Context(), exec.Command(filepath.Join(t.TempDir(), "missing")), classify)
 	if p != nil || !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "elevate: ") {
