@@ -1,4 +1,6 @@
 // Package elevate runs a privileged helper: IsElevated reports whether the process already has administrator privileges, Launch otherwise starts the helper behind the system's administrator prompt, and Proc.Wait reports how it ended.
+//
+// A helper that talks to the process that launched it can connect back with package github.com/wzshiming/elevate/connect.
 package elevate
 
 import (
