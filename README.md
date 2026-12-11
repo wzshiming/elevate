@@ -12,7 +12,7 @@ go get github.com/wzshiming/elevate
 
 ## Usage
 
-`IsElevated` reports whether the process already has administrator privileges. Otherwise `Launch` starts the helper behind the prompt and `Proc.Wait` reports how it ended: nil on exit code 0, `ErrDenied` when the user declined, `*ExitError` for any other non-zero exit, and `ctx.Err()` when the ctx passed to `Launch` ends first. On linux, darwin and windows a ctx that is already done makes `Launch` return `ctx.Err()` without prompting.
+`IsElevated` reports whether the process already has administrator privileges. Otherwise `Launch` starts the helper behind the prompt and `Proc.Wait` reports how it ended: nil on exit code 0, `ErrDenied` when the user declined, `*ExitError` for any other non-zero exit, and `ctx.Err()` when the ctx passed to `Launch` ends first. `Wait` may be called repeatedly and concurrently; every call returns the first one's result. On linux, darwin and windows a ctx that is already done makes `Launch` return `ctx.Err()` without prompting.
 
 ```go
 if elevate.IsElevated() {

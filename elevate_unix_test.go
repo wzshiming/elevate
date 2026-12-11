@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -86,5 +87,58 @@ func TestWaitReturnsCtxErrPromptlyAndReapsLauncher(t *testing.T) {
 	case <-p.(*cmdProc).done:
 	case <-time.After(2 * time.Second):
 		t.Error("launcher not reaped or its stderr still held 2s after cancel")
+	}
+}
+
+func TestWaitTwiceReturnsSameResult(t *testing.T) {
+	p, err := start(t.Context(), exec.CommandContext(t.Context(), "sh", "-c", "exit 3"), classify)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	first := p.Wait()
+	second := p.Wait()
+	if first != second {
+		t.Errorf("second Wait = %v, want the first result %v", second, first)
+	}
+	var ee *ExitError
+	if !errors.As(second, &ee) || ee.Code != 3 {
+		t.Errorf("second Wait = %#v, want *ExitError with Code 3", second)
+	}
+}
+
+func TestWaitFromSeveralGoroutinesReturnsSameResult(t *testing.T) {
+	p, err := start(t.Context(), exec.CommandContext(t.Context(), "sh", "-c", "exit 3"), classify)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	results := make([]error, 8)
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Go(func() { results[i] = p.Wait() })
+	}
+	wg.Wait()
+	var ee *ExitError
+	if !errors.As(results[0], &ee) || ee.Code != 3 {
+		t.Fatalf("Wait = %#v, want *ExitError with Code 3", results[0])
+	}
+	for i, err := range results {
+		if err != results[0] {
+			t.Errorf("Wait %d = %v, want the same result as Wait 0, %v", i, err, results[0])
+		}
+	}
+}
+
+// A launcher that exits on its own just after ctx ended must not turn an already reported ctx.Err() into its exit code.
+func TestWaitKeepsCtxErrWhenLauncherExitsLater(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	p := &cmdProc{ctx: ctx, classify: classify, done: make(chan struct{})}
+	if err := p.Wait(); err != context.Canceled {
+		t.Fatalf("Wait = %v, want context.Canceled", err)
+	}
+	p.err = exec.Command("sh", "-c", "exit 3").Run()
+	close(p.done)
+	if err := p.Wait(); err != context.Canceled {
+		t.Errorf("Wait after the launcher exited = %v, want the first result, context.Canceled", err)
 	}
 }
