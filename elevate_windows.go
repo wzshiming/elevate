@@ -36,7 +36,32 @@ type shellExecuteInfo struct {
 	process       windows.Handle
 }
 
-var procShellExecuteExW = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
+var (
+	procShellExecuteExW  = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
+	procGetConsoleWindow = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow")
+)
+
+// ownerWindow returns the window the UAC prompt should belong to, or 0 for none. A prompt without an owner may open minimized, as a flashing taskbar button, even while the user is looking at the program that asked for it.
+func ownerWindow() windows.HWND {
+	foreground := windows.GetForegroundWindow()
+	if foreground == 0 {
+		return 0
+	}
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(foreground, &pid); err != nil {
+		pid = 0
+	}
+	console, _, _ := procGetConsoleWindow.Call()
+	return pickOwner(foreground, pid, windows.GetCurrentProcessId(), windows.HWND(console))
+}
+
+// pickOwner returns foreground, the window the user is working in, when it is this program's: a window of the process self, or the console the process is attached to, which belongs to the console host. Somebody else's window is never borrowed.
+func pickOwner(foreground windows.HWND, foregroundPID, self uint32, console windows.HWND) windows.HWND {
+	if foreground != 0 && (foregroundPID == self || foreground == console) {
+		return foreground
+	}
+	return 0
+}
 
 // IsElevated reports whether the process token is elevated.
 func IsElevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
@@ -111,7 +136,7 @@ func (p *winProc) wait() error {
 	return nil
 }
 
-// shellExecuteInfoFor describes running exe with args through the runas verb, hidden and returning the process handle.
+// shellExecuteInfoFor describes running exe with args through the runas verb, hidden, returning the process handle and with the prompt owned by the caller's window if that is in the foreground.
 func shellExecuteInfoFor(exe string, args []string) (shellExecuteInfo, error) {
 	verb, err := windows.UTF16PtrFromString("runas")
 	if err != nil {
@@ -127,6 +152,7 @@ func shellExecuteInfoFor(exe string, args []string) (shellExecuteInfo, error) {
 	}
 	info := shellExecuteInfo{
 		fMask:      seeMaskNoCloseProcess | seeMaskNoAsync | seeMaskFlagNoUI,
+		hwnd:       ownerWindow(),
 		verb:       verb,
 		file:       file,
 		parameters: params,

@@ -33,6 +33,48 @@ func TestShellExecuteInfoRunsExeAsAdministrator(t *testing.T) {
 	}
 }
 
+func TestPickOwnerTakesOnlyTheCallersForegroundWindow(t *testing.T) {
+	const self, other = 100, 200
+	for _, tc := range []struct {
+		name          string
+		foreground    windows.HWND
+		foregroundPID uint32
+		console       windows.HWND
+		want          windows.HWND
+	}{
+		{"own window in front", 7, self, 0, 7},
+		{"own console in front", 7, other, 7, 7},
+		{"another program in front", 7, other, 0, 0},
+		{"another program in front of own console", 7, other, 8, 0},
+		{"nothing in front", 0, 0, 0, 0},
+		{"nothing in front and no console", 0, self, 0, 0},
+		{"owner of the foreground window unknown", 7, 0, 8, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pickOwner(tc.foreground, tc.foregroundPID, self, tc.console); got != tc.want {
+				t.Errorf("pickOwner = %#x, want %#x", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOwnerWindowIsNoneOrTheForegroundWindow(t *testing.T) {
+	// Which it is depends on the desktop the test runs in; borrowing any other window would be wrong everywhere.
+	if got := ownerWindow(); got != 0 && got != windows.GetForegroundWindow() {
+		t.Errorf("ownerWindow = %#x, want 0 or the foreground window %#x", got, windows.GetForegroundWindow())
+	}
+}
+
+func TestShellExecuteInfoIsOwnedByOwnerWindow(t *testing.T) {
+	info, err := shellExecuteInfoFor(`C:\x\app.exe`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ownerWindow(); info.hwnd != want {
+		t.Errorf("hwnd = %#x, want ownerWindow's %#x", info.hwnd, want)
+	}
+}
+
 func TestShellExecuteErrorMapsCancelledToDenied(t *testing.T) {
 	if err := shellExecuteError(windows.ERROR_CANCELLED, 0); !errors.Is(err, ErrDenied) {
 		t.Errorf("shellExecuteError(ERROR_CANCELLED) = %v, want ErrDenied", err)
