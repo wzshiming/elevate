@@ -73,7 +73,7 @@ type procHandle struct {
 }
 
 func (h *procHandle) close() {
-	h.once.Do(func() { windows.CloseHandle(h.h) })
+	h.once.Do(func() { _ = windows.CloseHandle(h.h) })
 }
 
 // winProc is a process launched by Launch; it owns the process handle.
@@ -106,10 +106,10 @@ func (p *winProc) wait() error {
 	if err != nil {
 		return fmt.Errorf("elevate: CreateEvent: %w", err)
 	}
-	defer windows.CloseHandle(done)
+	defer func() { _ = windows.CloseHandle(done) }()
 	fired := make(chan struct{})
 	stop := context.AfterFunc(p.ctx, func() {
-		windows.SetEvent(done)
+		_ = windows.SetEvent(done)
 		close(fired)
 	})
 	// The event must outlive a SetEvent already under way.

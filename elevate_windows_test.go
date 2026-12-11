@@ -102,8 +102,8 @@ func startChild(t *testing.T, ctx context.Context, name string, args ...string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cmd.Process.Kill()
-		cmd.Wait()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 	})
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(cmd.Process.Pid))
 	if err != nil {
@@ -165,7 +165,7 @@ func ttPipe(t *testing.T) (r, w windows.Handle) {
 	if err := windows.CreatePipe(&r, &w, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { windows.CloseHandle(r) })
+	t.Cleanup(func() { _ = windows.CloseHandle(r) })
 	return r, w
 }
 
