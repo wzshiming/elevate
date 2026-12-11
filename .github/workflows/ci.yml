@@ -13,14 +13,18 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # go.mod is the oldest Go the module's go directive admits, stable the newest release.
+        go: [go.mod, stable]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
+          # An empty go-version falls back to go-version-file.
+          go-version: ${{ matrix.go == 'stable' && 'stable' || '' }}
           go-version-file: go.mod
       - name: gofmt
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.go == 'stable'
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - name: Vet
         run: go vet ./...
