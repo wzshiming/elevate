@@ -122,12 +122,38 @@ func TestClassifyPkexecFailureThatIsNoDenialIsExitError(t *testing.T) {
 	for _, stderr := range []string{
 		"Error accessing /x/app: No such file or directory\n",
 		"Cannot run program app: No such file or directory\n",
-		"Error executing command as another user: No authentication agent found.\n",
 	} {
 		var ee *ExitError
 		err := classify(127, stderr)
 		if want := (ExitError{127, strings.TrimSpace(stderr)}); !errors.As(err, &ee) || *ee != want {
 			t.Errorf("classify(127, %q) = %#v, want *ExitError %#v", stderr, err, want)
+		}
+	}
+}
+
+// ttCannotPrompt is what pkexec 124 says, exiting 127, without the system bus, without an agent or a terminal, and without an agent under --disable-internal-agent.
+var ttCannotPrompt = []string{
+	"Error getting authority: Error initializing authority: Could not connect: No such file or directory\n",
+	"Error creating textual authentication agent: Error opening current controlling terminal for the process (`/dev/tty'): No such device or address\n",
+	"Error executing command as another user: No authentication agent found.\n",
+}
+
+func TestClassifyPkexecThatCannotPromptIsUnsupported(t *testing.T) {
+	for _, stderr := range ttCannotPrompt {
+		var ee *ExitError
+		err := classify(127, stderr)
+		if !errors.Is(err, errors.ErrUnsupported) || errors.Is(err, ErrDenied) || errors.As(err, &ee) || !strings.Contains(err.Error(), strings.TrimSpace(stderr)) {
+			t.Errorf("classify(127, %q) = %#v, want an error wrapping only errors.ErrUnsupported and quoting pkexec", stderr, err)
+		}
+	}
+}
+
+func TestClassifyHelperSayingPkexecCannotPromptWithAnotherCodeIsExitError(t *testing.T) {
+	for _, stderr := range ttCannotPrompt {
+		var ee *ExitError
+		err := classify(1, stderr)
+		if want := (ExitError{1, strings.TrimSpace(stderr)}); !errors.As(err, &ee) || *ee != want {
+			t.Errorf("classify(1, %q) = %#v, want *ExitError %#v", stderr, err, want)
 		}
 	}
 }
@@ -220,6 +246,21 @@ func TestLaunchReportsDismissedPromptAsErrDenied(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the helper ran although the prompt was dismissed")
+	}
+}
+
+func TestLaunchReportsPkexecWithoutAgentAsUnsupported(t *testing.T) {
+	ttFakePkexec(t, "echo \"Error creating textual authentication agent: Error opening current controlling terminal for the process (\\`/dev/tty'): No such device or address\" >&2; exit 127")
+	marker := filepath.Join(t.TempDir(), "ran")
+	p, err := Launch(t.Context(), "/bin/sh", []string{"-c", "touch " + marker})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := p.Wait(); !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), "/dev/tty") {
+		t.Errorf("Wait = %v, want errors.ErrUnsupported quoting pkexec", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the helper ran although pkexec could not prompt")
 	}
 }
 
