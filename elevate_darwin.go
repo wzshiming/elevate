@@ -22,8 +22,8 @@ func appleScript(exe string, args []string) string {
 }
 
 // launchCmd returns, unstarted, the osascript command that asks for administrator privileges and runs exe with args as root.
-func launchCmd(ctx context.Context, exe string, args []string) *exec.Cmd {
-	return exec.CommandContext(ctx, "/usr/bin/osascript", "-e", appleScript(exe, args))
+func launchCmd(ctx context.Context, exe string, args []string) (*exec.Cmd, error) {
+	return exec.CommandContext(ctx, "/usr/bin/osascript", "-e", appleScript(exe, args)), nil
 }
 
 // classify explains a non-zero osascript exit, given its exit code and standard error.

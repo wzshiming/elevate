@@ -16,9 +16,16 @@ func IsElevated() bool {
 	return os.Geteuid() == 0
 }
 
-// Launch starts exe with args as root behind the system's administrator prompt, or returns ctx.Err() without starting anything when ctx is already done.
+// Launch starts exe with args as root behind the system's administrator prompt, or returns ctx.Err() without starting anything when ctx is already done. Where the launcher itself is not installed it returns an error wrapping errors.ErrUnsupported.
 func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
-	return start(ctx, launchCmd(ctx, exe, args), classify)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cmd, err := launchCmd(ctx, exe, args)
+	if err != nil {
+		return nil, err
+	}
+	return start(ctx, cmd, classify)
 }
 
 // cmdProc is a started launcher whose non-zero exit the platform's classify explains.

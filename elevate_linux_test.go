@@ -1,16 +1,80 @@
 package elevate
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
+// ttPkexecPaths makes paths the only places pkexec is looked for until the test ends.
+func ttPkexecPaths(t *testing.T, paths ...string) {
+	t.Helper()
+	old := pkexecPaths
+	pkexecPaths = paths
+	t.Cleanup(func() { pkexecPaths = old })
+}
+
+// ttFile creates an empty executable file called name in a new directory and returns its path.
+func ttFile(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestPkexecIsLookedForInFixedSystemDirectories(t *testing.T) {
+	if want := []string{"/usr/bin/pkexec", "/run/wrappers/bin/pkexec"}; !slices.Equal(pkexecPaths, want) {
+		t.Errorf("pkexecPaths = %q, want %q", pkexecPaths, want)
+	}
+}
+
 func TestLaunchCmdRunsPkexec(t *testing.T) {
-	cmd := launchCmd(t.Context(), "/x/app", []string{"tun-helper", "/tmp/s"})
-	want := []string{"/usr/bin/pkexec", "/x/app", "tun-helper", "/tmp/s"}
-	if !slices.Equal(cmd.Args, want) {
-		t.Errorf("launchCmd args = %q, want %q", cmd.Args, want)
+	pkexec := ttFile(t, "pkexec")
+	ttPkexecPaths(t, pkexec)
+	cmd, err := launchCmd(t.Context(), "/x/app", []string{"tun-helper", "/tmp/s"})
+	want := []string{pkexec, "/x/app", "tun-helper", "/tmp/s"}
+	if err != nil || !slices.Equal(cmd.Args, want) {
+		t.Errorf("launchCmd = %v, %v; want args %q", cmd, err, want)
+	}
+}
+
+func TestLaunchCmdPrefersEarlierPkexec(t *testing.T) {
+	first, second := ttFile(t, "pkexec"), ttFile(t, "pkexec")
+	ttPkexecPaths(t, first, second)
+	if cmd, err := launchCmd(t.Context(), "/x/app", nil); err != nil || cmd.Path != first {
+		t.Errorf("launchCmd = %v, %v; want it to run %s", cmd, err, first)
+	}
+}
+
+func TestLaunchCmdFallsBackToLaterPkexec(t *testing.T) {
+	second := ttFile(t, "pkexec")
+	ttPkexecPaths(t, filepath.Join(t.TempDir(), "pkexec"), second)
+	if cmd, err := launchCmd(t.Context(), "/x/app", nil); err != nil || cmd.Path != second {
+		t.Errorf("launchCmd = %v, %v; want it to run %s", cmd, err, second)
+	}
+}
+
+func TestLaunchWithoutPkexecIsUnsupported(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "pkexec")
+	ttPkexecPaths(t, missing)
+	p, err := Launch(t.Context(), "/x/app", nil)
+	if p != nil || !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), missing) {
+		t.Errorf("Launch = %v, %v; want nil and errors.ErrUnsupported naming %s", p, err, missing)
+	}
+}
+
+func TestLaunchWithDoneCtxReturnsCtxErrBeforeLookingForPkexec(t *testing.T) {
+	ttPkexecPaths(t, filepath.Join(t.TempDir(), "pkexec"))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if p, err := Launch(ctx, "/x/app", nil); p != nil || err != context.Canceled {
+		t.Errorf("Launch = %v, %v; want nil, context.Canceled", p, err)
 	}
 }
 

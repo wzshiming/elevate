@@ -51,6 +51,7 @@ default:
 
 ## Limits
 
+- On Linux pkexec is taken from `/usr/bin` or, for NixOS, from `/run/wrappers/bin`, never from `PATH`; when neither has it `Launch` fails with an error wrapping `errors.ErrUnsupported`.
 - Cancelling ctx kills only the launcher (pkexec or osascript); a helper already running as root is not killed.
 - On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown cannot be cancelled.
 - On Linux a helper that itself exits 126 or 127 is indistinguishable from a denial.
