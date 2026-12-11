@@ -3,7 +3,6 @@
 package elevate
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,19 +24,19 @@ func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
 type cmdProc struct {
 	ctx      context.Context
 	cmd      *exec.Cmd
-	stderr   bytes.Buffer
+	stderr   tail
 	classify func(code int, stderr string) error
 	// done closes once the launcher is reaped and its stderr fully read; err then holds cmd.Wait's result.
 	done chan struct{}
 	err  error
 }
 
-// start runs cmd with stdout discarded and stderr captured unless ctx is already done, and reaps it in the background.
+// start runs cmd with stdout discarded and the end of stderr captured unless ctx is already done, and reaps it in the background.
 func start(ctx context.Context, cmd *exec.Cmd, classify func(code int, stderr string) error) (Proc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	p := &cmdProc{ctx: ctx, cmd: cmd, classify: classify, done: make(chan struct{})}
+	p := &cmdProc{ctx: ctx, cmd: cmd, stderr: tail{limit: stderrLimit}, classify: classify, done: make(chan struct{})}
 	cmd.Stdout = nil
 	cmd.Stderr = &p.stderr
 	if err := cmd.Start(); err != nil {

@@ -54,7 +54,7 @@ default:
 - Cancelling ctx kills only the launcher (pkexec or osascript); a helper already running as root is not killed.
 - On Windows cancelling ctx only stops `Wait`; the elevated process keeps running, and a UAC prompt already shown cannot be cancelled.
 - On Linux a helper that itself exits 126 or 127 is indistinguishable from a denial.
-- The helper's standard output is discarded; its standard error is captured in full, without a size cap, into `ExitError.Stderr`.
+- The helper's standard output is discarded; of its standard error only the last 64 KiB are kept for `ExitError.Stderr`, so a long-running helper that logs there costs a fixed amount of memory.
 
 ## License
 
