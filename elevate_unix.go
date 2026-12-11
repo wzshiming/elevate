@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 )
 
@@ -85,14 +86,13 @@ func (p *cmdProc) wait() error {
 		return nil
 	}
 	var ee *exec.ExitError
-	if !errors.As(p.err, &ee) || !ee.Exited() {
-		// A launcher killed by a signal after ctx ended was killed for ctx.
-		if err := p.ctx.Err(); err != nil {
-			return err
-		}
-		if ee == nil {
-			return fmt.Errorf("elevate: wait: %w", p.err)
-		}
+	if errors.As(p.err, &ee) && ee.Exited() {
+		return p.classify(ee.ExitCode(), p.stderr.String())
 	}
-	return p.classify(ee.ExitCode(), p.stderr.String())
+	// A launcher killed by a signal after ctx ended was killed for ctx.
+	if err := p.ctx.Err(); err != nil {
+		return err
+	}
+	// Killed by anything else, the launcher left no exit code to classify.
+	return fmt.Errorf("elevate: wait for %s: %w", filepath.Base(p.cmd.Path), p.err)
 }
