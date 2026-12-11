@@ -76,32 +76,69 @@ func (h *procHandle) close() {
 	h.once.Do(func() { _ = windows.CloseHandle(h.h) })
 }
 
-// winProc is a process launched by Launch; it owns the process handle.
+// winProc is a process Launch asked the shell to start; it owns the process handle once the shell has returned one.
 type winProc struct {
-	ctx  context.Context
-	h    *procHandle
-	once sync.Once
-	err  error
+	ctx context.Context
+	// started closes once ShellExecuteEx has returned, which is when the user has answered the UAC prompt; h or startErr is set by then.
+	started  chan struct{}
+	h        *procHandle
+	startErr error
+	once     sync.Once
+	err      error
 }
 
-// newWinProc takes over h, which Wait closes, or the garbage collector once the Proc is dropped without a Wait.
+// newWinProc wraps a process that has already started.
 func newWinProc(ctx context.Context, h windows.Handle) *winProc {
-	p := &winProc{ctx: ctx, h: &procHandle{h: h}}
-	runtime.AddCleanup(p, (*procHandle).close, p.h)
+	p := &winProc{ctx: ctx, started: make(chan struct{})}
+	p.adopt(h)
+	close(p.started)
 	return p
 }
 
-// Wait waits for the process to exit or for ctx to be done, whichever comes first, and then closes the process handle; a done ctx does not terminate the elevated process, which keeps running.
+// adopt takes over h, which Wait closes, or the garbage collector once the Proc is dropped without a Wait.
+func (p *winProc) adopt(h windows.Handle) {
+	p.h = &procHandle{h: h}
+	runtime.AddCleanup(p, (*procHandle).close, p.h)
+}
+
+// closeHandle closes the process handle if the shell returned one.
+func (p *winProc) closeHandle() {
+	if p.h != nil {
+		p.h.close()
+	}
+}
+
+// Wait waits for the user to answer the UAC prompt and for the process to exit, or for ctx to be done, whichever comes first, and then closes the process handle; a done ctx neither takes the prompt down nor terminates the elevated process, which keeps running.
 // Later calls return the first call's result.
 func (p *winProc) Wait() error {
-	p.once.Do(func() {
-		p.err = p.wait()
-		p.h.close()
-	})
+	p.once.Do(func() { p.err = p.wait() })
 	return p.err
 }
 
 func (p *winProc) wait() error {
+	select {
+	case <-p.started:
+	case <-p.ctx.Done():
+		select {
+		case <-p.started:
+		default:
+			// The prompt is still up; whenever it is answered nobody waits any more, so the handle is closed then.
+			go func() {
+				<-p.started
+				p.closeHandle()
+			}()
+			return p.ctx.Err()
+		}
+	}
+	defer p.closeHandle()
+	if p.startErr != nil {
+		return p.startErr
+	}
+	return p.waitExit()
+}
+
+// waitExit waits for the started process to exit or for ctx to be done.
+func (p *winProc) waitExit() error {
 	done, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return fmt.Errorf("elevate: CreateEvent: %w", err)
@@ -162,7 +199,7 @@ func shellExecuteInfoFor(exe string, args []string) (shellExecuteInfo, error) {
 	return info, nil
 }
 
-// Launch runs exe with args elevated after the user approves the UAC prompt, which it waits for and which ctx cannot cancel once shown; ctx bounds the returned Proc's Wait. It hands the shell the absolute path of exe, found in the caller's PATH when exe is a bare name.
+// Launch asks for exe to be run with args elevated and returns at once, or returns ctx.Err() without prompting when ctx is already done; the returned Proc's Wait reports whether the user approved the UAC prompt, which ctx cannot take down once shown, and how the process ended. It hands the shell the absolute path of exe, found in the caller's PATH when exe is a bare name.
 func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -175,21 +212,35 @@ func Launch(ctx context.Context, exe string, args []string) (Proc, error) {
 	if err != nil {
 		return nil, err
 	}
+	p := &winProc{ctx: ctx, started: make(chan struct{})}
+	go func() {
+		defer close(p.started)
+		h, err := shellExecute(&info)
+		if err != nil {
+			p.startErr = err
+			return
+		}
+		p.adopt(h)
+	}()
+	return p, nil
+}
 
+// shellExecute runs what info describes and returns the handle of the process started; it does not return before the user has answered the UAC prompt.
+func shellExecute(info *shellExecuteInfo) (windows.Handle, error) {
 	// ShellExecuteEx may use COM, which wants an initialized apartment on the calling thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE); err == nil || err == windows.Errno(windows.S_FALSE) {
 		defer windows.CoUninitialize()
 	}
-	ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
+	ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(info)))
 	if ok == 0 {
-		return nil, shellExecuteError(callErr, info.instApp)
+		return 0, shellExecuteError(callErr, info.instApp)
 	}
 	if info.process == 0 {
-		return nil, errors.New("elevate: ShellExecuteEx started no process")
+		return 0, errors.New("elevate: ShellExecuteEx started no process")
 	}
-	return newWinProc(ctx, info.process), nil
+	return info.process, nil
 }
 
 // shellExecuteError reports a failed ShellExecuteEx from its last error, falling back to the SE_ERR code in hInstApp when the last error is unset, and ErrDenied when the user declined the prompt.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -217,6 +218,62 @@ func TestWinProcKeepsHandleOpenWhileReferenced(t *testing.T) {
 		t.Errorf("read after close = %v, want ERROR_BROKEN_PIPE", err)
 	}
 	runtime.KeepAlive(p)
+}
+
+func TestWinProcWaitReturnsShellFailure(t *testing.T) {
+	p := &winProc{ctx: context.Background(), started: make(chan struct{}), startErr: shellExecuteError(windows.ERROR_CANCELLED, 0)}
+	close(p.started)
+	if err := p.Wait(); !errors.Is(err, ErrDenied) {
+		t.Errorf("Wait = %v, want ErrDenied", err)
+	}
+}
+
+func TestWinProcWaitReturnsCtxErrWhilePromptIsUpAndClosesHandleLater(t *testing.T) {
+	r, w := ttPipe(t)
+	closed := ttClosed(r)
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &winProc{ctx: ctx, started: make(chan struct{})}
+	time.AfterFunc(100*time.Millisecond, cancel)
+	begin := time.Now()
+	if err := p.Wait(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Wait = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(begin); elapsed > time.Second {
+		t.Errorf("Wait took %v, want it to return within 1s of the cancel", elapsed)
+	}
+	select {
+	case err := <-closed:
+		t.Fatalf("handle closed (read = %v) before the shell returned it", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// The user approves after all: the shell hands over a process nobody waits for.
+	p.adopt(w)
+	close(p.started)
+	select {
+	case err := <-closed:
+		if !errors.Is(err, windows.ERROR_BROKEN_PIPE) {
+			t.Errorf("read = %v, want ERROR_BROKEN_PIPE from the closed handle", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("handle of the abandoned process still open after 5s")
+	}
+	if err := p.Wait(); !errors.Is(err, context.Canceled) {
+		t.Errorf("second Wait = %v, want the first result, context.Canceled", err)
+	}
+}
+
+func TestLaunchElevatedReportsMissingFileFromWait(t *testing.T) {
+	if !IsElevated() {
+		t.Skip("needs an elevated token so that UAC does not prompt")
+	}
+	p, err := Launch(context.Background(), filepath.Join(t.TempDir(), "missing.exe"), nil)
+	if err != nil {
+		t.Fatalf("Launch = %v, want the failure reported by Wait", err)
+	}
+	if err := p.Wait(); !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		t.Errorf("Wait = %v, want it to wrap ERROR_FILE_NOT_FOUND", err)
+	}
 }
 
 func TestLaunchWithDoneCtxReturnsCtxErr(t *testing.T) {
