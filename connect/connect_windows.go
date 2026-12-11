@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -12,6 +13,10 @@ func socketDir() (string, error) {
 	dir, err := os.MkdirTemp("", "elevate-")
 	if err != nil {
 		return "", err
+	}
+	if len(dir+`\s`) > maxSocketPath {
+		_ = os.Remove(dir)
+		return "", fmt.Errorf("connect: the temporary directory %s is too long to hold a Unix socket", dir)
 	}
 	if err := restrict(dir); err != nil {
 		_ = os.RemoveAll(dir)
