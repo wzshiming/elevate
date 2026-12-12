@@ -84,7 +84,7 @@ func (l *Launcher) Start(ctx context.Context, command string, args []string) (*H
 	if err != nil {
 		return nil, fmt.Errorf("helper: %w", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	// The launch outlives ctx once the helper connected: Wait has to report how the helper really ended.
 	lctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -112,7 +112,7 @@ func (l *Launcher) Start(ctx context.Context, command string, args []string) (*H
 			select {
 			case found <- conn:
 			case <-stop:
-				conn.Close()
+				_ = conn.Close()
 			}
 		}
 	}()
@@ -181,9 +181,9 @@ func (h *Helper) Err() error {
 func (h *Helper) Stop(timeout time.Duration) error {
 	h.stop.Do(func() {
 		if half, ok := h.conn.(interface{ CloseWrite() error }); ok {
-			half.CloseWrite()
+			_ = half.CloseWrite()
 		} else {
-			h.conn.Close()
+			_ = h.conn.Close()
 		}
 	})
 	defer h.cancel()
@@ -199,7 +199,7 @@ func (h *Helper) Stop(timeout time.Duration) error {
 
 // Kill closes Conn, ends the launch and waits for the launcher to return: for a helper that failed its caller.
 func (h *Helper) Kill() {
-	h.conn.Close()
+	_ = h.conn.Close()
 	h.cancel()
 	<-h.done
 }
