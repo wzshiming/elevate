@@ -42,7 +42,7 @@ func testLauncher(child func(ctx context.Context, conn net.Conn, args []string) 
 					proc.err = &elevate.ExitError{Code: 2, Stderr: err.Error()}
 					return
 				}
-				defer conn.Close()
+				defer func() { _ = conn.Close() }()
 				proc.err = child(ctx, conn, rest)
 			}()
 			return proc, nil
@@ -61,9 +61,9 @@ func exited(err error) func(context.Context, string, []string) (elevate.Proc, er
 
 func TestStartLaunchesTheCommandWithWhereToConnectAndItsArgs(t *testing.T) {
 	l, launches := testLauncher(func(_ context.Context, conn net.Conn, args []string) error {
-		fmt.Fprintln(conn, strings.Join(args, ","))
-		io.Copy(io.Discard, conn)
-		fmt.Fprintln(conn, "stopped")
+		_, _ = fmt.Fprintln(conn, strings.Join(args, ","))
+		_, _ = io.Copy(io.Discard, conn)
+		_, _ = fmt.Fprintln(conn, "stopped")
 		return nil
 	})
 	h, err := l.Start(t.Context(), "sub", []string{"-a", "", "b"})
@@ -78,7 +78,7 @@ func TestStartLaunchesTheCommandWithWhereToConnectAndItsArgs(t *testing.T) {
 		t.Errorf("Stop = %v, want nil for a helper that exited 0", err)
 	}
 	out, _ := io.ReadAll(h.Conn())
-	h.Conn().Close()
+	_ = h.Conn().Close()
 	if want := "-a,,b\nstopped\n"; string(out) != want {
 		t.Errorf("the helper said %q, want %q: what it says once told to stop too", out, want)
 	}
@@ -108,14 +108,14 @@ func TestStartReportsHowAHelperThatDidNotConnectEnded(t *testing.T) {
 
 func TestStartTakesTheConnectionOfAHelperThatExitedQuickly(t *testing.T) {
 	l, _ := testLauncher(func(_ context.Context, conn net.Conn, _ []string) error {
-		fmt.Fprintln(conn, "done")
+		_, _ = fmt.Fprintln(conn, "done")
 		return &elevate.ExitError{Code: 3}
 	})
 	h, err := l.Start(t.Context(), "sub", nil)
 	if err != nil {
 		t.Fatalf("Start = %v for a helper that connected, said its piece and exited, want its Helper", err)
 	}
-	defer h.Conn().Close()
+	defer func() { _ = h.Conn().Close() }()
 	<-h.Done()
 	if ee, ok := errors.AsType[*elevate.ExitError](h.Err()); !ok || ee.Code != 3 {
 		t.Errorf("Err = %v, want exit 3", h.Err())
@@ -190,7 +190,7 @@ func TestStartRefusesAControlCharacter(t *testing.T) {
 func TestHelperOutlivesCtxOnceConnected(t *testing.T) {
 	stopped := make(chan error, 1)
 	l, _ := testLauncher(func(ctx context.Context, conn net.Conn, _ []string) error {
-		io.Copy(io.Discard, conn)
+		_, _ = io.Copy(io.Discard, conn)
 		// A launcher kills its helper once its ctx ends: it must last while the helper stops.
 		time.Sleep(50 * time.Millisecond)
 		stopped <- ctx.Err()
@@ -201,7 +201,7 @@ func TestHelperOutlivesCtxOnceConnected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	defer h.Conn().Close()
+	defer func() { _ = h.Conn().Close() }()
 	cancel()
 	if err := h.Stop(5 * time.Second); err != nil {
 		t.Errorf("Stop = %v, want nil", err)
@@ -222,7 +222,7 @@ func TestStopGivesUpOnAHelperThatDoesNotExit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	defer h.Conn().Close()
+	defer func() { _ = h.Conn().Close() }()
 	if err := h.Stop(50 * time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not exit") {
 		t.Errorf("Stop = %v for a helper that hangs, want that it did not exit", err)
 	}
@@ -230,7 +230,7 @@ func TestStopGivesUpOnAHelperThatDoesNotExit(t *testing.T) {
 
 func TestKillEndsAHelper(t *testing.T) {
 	l, _ := testLauncher(func(_ context.Context, conn net.Conn, _ []string) error {
-		io.Copy(io.Discard, conn)
+		_, _ = io.Copy(io.Discard, conn)
 		return nil
 	})
 	h, err := l.Start(t.Context(), "sub", nil)
