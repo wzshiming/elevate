@@ -10,8 +10,8 @@ import (
 	"runtime"
 )
 
-// prompt reports errors.ErrUnsupported because this system has no administrator prompt.
-func prompt(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
+// Launch reports errors.ErrUnsupported because this system has no administrator prompt.
+func Launch(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
 	return nil, fmt.Errorf("elevate: launch on %s: %w", runtime.GOOS, errors.ErrUnsupported)
 }
 

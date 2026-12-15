@@ -210,20 +210,31 @@ func TestLaunchWithDoneContextDoesNotDial(t *testing.T) {
 	}
 }
 
-func TestElevateLaunchGoesThroughBroker(t *testing.T) {
+func TestFallbackStartsThroughServerBeforePrompt(t *testing.T) {
 	path := serve(t, server(t))
-	elevate.SetBroker(Client{Path: path}.Launch)
-	t.Cleanup(func() { elevate.SetBroker(nil) })
+	prompted := false
+	prompt := func(ctx context.Context, exe string, args []string) (elevate.Proc, error) {
+		prompted = true
+		return nil, errors.New("prompt")
+	}
+	launch := elevate.Fallback(Client{Path: path}.Launch, prompt)
 	marker := filepath.Join(t.TempDir(), "marker")
-	p, err := elevate.Launch(t.Context(), testExecutable(t), []string{helperCommand, "touch", marker})
+	p, err := launch(t.Context(), testExecutable(t), []string{helperCommand, "touch", marker})
 	if err != nil {
-		t.Fatalf("elevate.Launch: %v", err)
+		t.Fatalf("launch: %v", err)
 	}
 	if err := p.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Errorf("the helper did not run: %v", err)
+	}
+	if prompted {
+		t.Error("the prompt was put up though the service started the helper")
+	}
+	// A command the service refuses falls back to the prompt.
+	if _, err := launch(t.Context(), testExecutable(t), []string{"other"}); err == nil || err.Error() != "prompt" || !prompted {
+		t.Errorf("launch of a refused command = %v, prompted %v; want the prompt's error", err, prompted)
 	}
 }
 
@@ -232,14 +243,5 @@ func TestServeRefusesRelativeExecutable(t *testing.T) {
 	s.Executable = "relative"
 	if err := s.Serve(t.Context(), nil); err == nil {
 		t.Fatal("Serve accepted a relative executable")
-	}
-}
-
-func TestTailKeepsTheEnd(t *testing.T) {
-	tl := &tail{limit: 4}
-	_, _ = tl.Write([]byte("abc"))
-	_, _ = tl.Write([]byte("defg"))
-	if got := tl.String(); got != "defg" {
-		t.Errorf("tail = %q, want defg", got)
 	}
 }

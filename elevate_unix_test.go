@@ -167,3 +167,15 @@ func TestWaitKeepsCtxErrWhenLauncherExitsLater(t *testing.T) {
 		t.Errorf("Wait after the launcher exited = %v, want the first result, context.Canceled", err)
 	}
 }
+
+func TestWaitKeepsOnlyEndOfLongStderr(t *testing.T) {
+	var ee *ExitError
+	err := ttRunSh(t, "head -c 200000 /dev/zero | tr '\\0' x >&2; echo boom >&2; exit 3")
+	if !errors.As(err, &ee) {
+		t.Fatalf("Wait = %#v, want *ExitError", err)
+	}
+	// Trimming the final newline leaves one byte less than the limit.
+	if ee.Code != 3 || len(ee.Stderr) != stderrLimit-1 || !strings.HasSuffix(ee.Stderr, "xboom") {
+		t.Errorf("Wait = code %d, %d bytes of stderr ending %q; want code 3, %d bytes ending in boom", ee.Code, len(ee.Stderr), ee.Stderr[max(0, len(ee.Stderr)-8):], stderrLimit-1)
+	}
+}

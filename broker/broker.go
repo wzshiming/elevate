@@ -1,16 +1,17 @@
 // Package broker starts helpers with administrator privileges without the system's prompt: a Server, run by a service
-// that has them, starts its own copy of a program for the users it trusts, and a Client asks it to, as elevate.SetBroker
-// lets elevate.Launch do before it falls back to the prompt.
+// that has them, starts its own copy of a program for the users it trusts, and a Client asks it to.
 //
 // A program installs the service once, behind the prompt, with a copy of its own executable in a directory that only
-// administrators can write to, and has the service run Server.Serve on a socket there. From then on the program sets
+// administrators can write to, and has the service run Server.Serve on a socket there. From then on the program can
+// launch its helpers with
 //
-//	elevate.SetBroker(broker.Client{Path: socket}.Launch)
+//	elevate.Fallback(broker.Client{Path: socket}.Launch, elevate.Prompt())
 //
-// and each helper it launches starts through the service, as long as the program is the same build as the copy the
-// service runs: the Client sends the SHA-256 digest of the executable it asks for, and the Server refuses one that
-// differs from its own, so that a program updated without the service falls back to the prompt rather than run the
-// older helper. The Server never runs anything but its own copy, with arguments that begin with one of its Commands.
+// in place of elevate.Launch, as the Launch of helper.Launcher: each helper starts through the service, and behind the
+// prompt when the service cannot start it, as when it is not installed, or when the program is not the same build as the
+// copy the service runs: the Client sends the SHA-256 digest of the executable it asks for, and the Server refuses one
+// that differs from its own, so that a program updated without the service puts up the prompt rather than run the older
+// helper. The Server never runs anything but its own copy, with arguments that begin with one of its Commands.
 //
 // The socket is a Unix socket, which windows has from Windows 10 1803 and Windows Server 2019 on. The Server lets in only
 // the Users it lists: on Unix it checks the user ID of the process at the other end of each connection, and on windows
@@ -35,6 +36,7 @@ import (
 	"time"
 
 	"github.com/wzshiming/elevate"
+	"github.com/wzshiming/elevate/internal/tail"
 )
 
 // ErrRefused reports that the Server refused to start the helper: the user of the Client is not one of its Users, or
@@ -183,7 +185,7 @@ func (s *Server) handle(conn net.Conn, digest string) {
 		return
 	}
 
-	stderr := &tail{limit: stderrLimit}
+	stderr := &tail.Writer{Limit: stderrLimit}
 	cmd := exec.Command(s.Executable, req.Args...)
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
@@ -211,7 +213,7 @@ type Client struct {
 }
 
 // Launch asks the Server to start its executable, which has to be the same build as exe, with args, and returns once
-// the helper started: an elevate.Broker. It fails with ErrRefused or ErrMismatch when the Server refuses, and with
+// the helper started: an elevate.Launcher. It fails with ErrRefused or ErrMismatch when the Server refuses, and with
 // another error when it cannot reach the Server, as when the service is not installed or not running.
 //
 // Proc.Wait returns nil once the helper exited with code 0, an *elevate.ExitError for another code, and ctx.Err() as soon
@@ -375,27 +377,4 @@ func fileDigest(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// tail keeps the last limit bytes written to it.
-type tail struct {
-	mu    sync.Mutex
-	limit int
-	buf   []byte
-}
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.buf = append(t.buf, p...)
-	if over := len(t.buf) - t.limit; over > 0 {
-		t.buf = append(t.buf[:0], t.buf[over:]...)
-	}
-	return len(p), nil
-}
-
-func (t *tail) String() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return string(t.buf)
 }

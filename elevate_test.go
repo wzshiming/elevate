@@ -60,52 +60,84 @@ type stubProc struct{ err error }
 
 func (p stubProc) Wait() error { return p.err }
 
-func TestLaunchUsesBrokerWithoutPrompt(t *testing.T) {
-	want := stubProc{}
-	var gotExe string
-	var gotArgs []string
-	SetBroker(func(ctx context.Context, exe string, args []string) (Proc, error) {
-		gotExe, gotArgs = exe, args
-		return want, nil
-	})
-	t.Cleanup(func() { SetBroker(nil) })
-	p, err := Launch(t.Context(), "/x/app", []string{"a", "b"})
-	if err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	if p != Proc(want) {
-		t.Errorf("Launch returned %v, want the broker's Proc", p)
-	}
-	if gotExe != "/x/app" || len(gotArgs) != 2 || gotArgs[0] != "a" || gotArgs[1] != "b" {
-		t.Errorf("broker got %q %q, want /x/app [a b]", gotExe, gotArgs)
+// recordingLauncher returns a Launcher that records its calls and returns p and err.
+func recordingLauncher(calls *[]string, name string, p Proc, err error) Launcher {
+	return func(ctx context.Context, exe string, args []string) (Proc, error) {
+		*calls = append(*calls, name+" "+exe)
+		return p, err
 	}
 }
 
-func TestLaunchWithDoneContextSkipsBroker(t *testing.T) {
-	called := false
-	SetBroker(func(ctx context.Context, exe string, args []string) (Proc, error) {
-		called = true
-		return stubProc{}, nil
-	})
-	t.Cleanup(func() { SetBroker(nil) })
+func TestFallbackUsesFirstWhenItStarts(t *testing.T) {
+	var calls []string
+	want := stubProc{}
+	l := Fallback(recordingLauncher(&calls, "first", want, nil), recordingLauncher(&calls, "then", nil, errors.New("unused")))
+	p, err := l(t.Context(), "/x/app", nil)
+	if err != nil || p != Proc(want) {
+		t.Fatalf("Fallback = %v, %v; want first's Proc", p, err)
+	}
+	if len(calls) != 1 || calls[0] != "first /x/app" {
+		t.Errorf("calls = %q, want first alone", calls)
+	}
+}
+
+func TestFallbackUsesThenWhenFirstFails(t *testing.T) {
+	var calls []string
+	want := stubProc{}
+	l := Fallback(recordingLauncher(&calls, "first", nil, errors.New("no service")), recordingLauncher(&calls, "then", want, nil))
+	p, err := l(t.Context(), "/x/app", nil)
+	if err != nil || p != Proc(want) {
+		t.Fatalf("Fallback = %v, %v; want then's Proc", p, err)
+	}
+	if len(calls) != 2 || calls[1] != "then /x/app" {
+		t.Errorf("calls = %q, want first then then", calls)
+	}
+}
+
+func TestFallbackSkipsNilFirst(t *testing.T) {
+	var calls []string
+	l := Fallback(nil, recordingLauncher(&calls, "then", stubProc{}, nil))
+	if _, err := l(t.Context(), "/x/app", nil); err != nil {
+		t.Fatalf("Fallback: %v", err)
+	}
+	if len(calls) != 1 || calls[0] != "then /x/app" {
+		t.Errorf("calls = %q, want then alone", calls)
+	}
+}
+
+func TestFallbackWithDoneContextCallsNeither(t *testing.T) {
+	var calls []string
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if p, err := Launch(ctx, "/x/app", nil); p != nil || err != context.Canceled {
-		t.Errorf("Launch = %v, %v, want nil, context.Canceled", p, err)
+	l := Fallback(recordingLauncher(&calls, "first", stubProc{}, nil), recordingLauncher(&calls, "then", stubProc{}, nil))
+	if p, err := l(ctx, "/x/app", nil); p != nil || err != context.Canceled {
+		t.Errorf("Fallback = %v, %v; want nil, context.Canceled", p, err)
 	}
-	if called {
-		t.Error("the broker was called with a done context")
+	if len(calls) != 0 {
+		t.Errorf("calls = %q, want none", calls)
 	}
 }
 
-func TestLaunchReturnsContextErrorWhenBrokerFailsAfterCancel(t *testing.T) {
+func TestFallbackReturnsContextErrorWhenFirstFailsAfterCancel(t *testing.T) {
+	var calls []string
 	ctx, cancel := context.WithCancel(t.Context())
-	SetBroker(func(ctx context.Context, exe string, args []string) (Proc, error) {
+	first := func(ctx context.Context, exe string, args []string) (Proc, error) {
 		cancel()
-		return nil, errors.New("broker: gone")
-	})
-	t.Cleanup(func() { SetBroker(nil) })
-	if p, err := Launch(ctx, "/x/app", nil); p != nil || err != context.Canceled {
-		t.Errorf("Launch = %v, %v, want nil, context.Canceled", p, err)
+		return nil, errors.New("no service")
+	}
+	l := Fallback(first, recordingLauncher(&calls, "then", stubProc{}, nil))
+	if p, err := l(ctx, "/x/app", nil); p != nil || err != context.Canceled {
+		t.Errorf("Fallback = %v, %v; want nil, context.Canceled", p, err)
+	}
+	if len(calls) != 0 {
+		t.Errorf("then was called after ctx ended: %q", calls)
+	}
+}
+
+func TestPromptWithDoneContextIsLaunch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if p, err := Prompt(WithPrompt("why"))(ctx, "/x/app", nil); p != nil || err != context.Canceled {
+		t.Errorf("Prompt() = %v, %v; want nil, context.Canceled as Launch", p, err)
 	}
 }
