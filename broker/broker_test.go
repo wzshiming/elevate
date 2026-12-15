@@ -157,6 +157,19 @@ func TestLaunchRefusesAnotherBuild(t *testing.T) {
 	}
 }
 
+func TestLaunchTakesPathAsGiven(t *testing.T) {
+	path := serve(t, server(t))
+	// No extension, and not executable: only a bare name is looked up as a program, the way elevate.Launch does.
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, []byte("another build"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Client{Path: path}.Launch(t.Context(), other, []string{helperCommand, "exit", "0", ""})
+	if !errors.Is(err, ErrMismatch) {
+		t.Fatalf("Launch = %v, want ErrMismatch", err)
+	}
+}
+
 func TestLaunchWithoutServerFails(t *testing.T) {
 	path := filepath.Join(socketDir(t), "s")
 	_, err := Client{Path: path}.Launch(t.Context(), testExecutable(t), []string{helperCommand, "exit", "0", ""})
