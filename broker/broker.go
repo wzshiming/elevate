@@ -330,13 +330,18 @@ type cachedDigest struct {
 	digest  string
 }
 
-// executableDigest returns the SHA-256 digest of exe, found in PATH when it is a bare name.
+// executableDigest returns the SHA-256 digest of exe, found in PATH when it is a bare name and otherwise taken as given,
+// as elevate.Launch finds it.
 func executableDigest(exe string) (string, error) {
-	path, err := exec.LookPath(exe)
-	if err != nil {
-		return "", err
+	path := exe
+	if exe == "" || exe == filepath.Base(exe) {
+		var err error
+		if path, err = exec.LookPath(exe); err != nil {
+			return "", err
+		}
 	}
-	if path, err = filepath.Abs(path); err != nil {
+	path, err := filepath.Abs(path)
+	if err != nil {
 		return "", err
 	}
 	info, err := os.Stat(path)
