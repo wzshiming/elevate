@@ -155,6 +155,16 @@ func (s *Server) handle(conn net.Conn, digest string) {
 		_ = enc.Encode(reply{Reason: reason, Error: err.Error()})
 	}
 
+	// The request is read before anything is refused: on windows, closing a connection with data left unread resets it,
+	// which would lose the refusal on its way to the Client.
+	_ = conn.SetReadDeadline(time.Now().Add(requestTimeout))
+	var req request
+	if err := json.NewDecoder(io.LimitReader(conn, maxRequest)).Decode(&req); err != nil {
+		refuse(reasonRefused, fmt.Errorf("bad request: %w", err))
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
 	user, err := peerUser(conn)
 	if err != nil {
 		refuse(reasonRefused, fmt.Errorf("cannot tell who connected: %w", err))
@@ -164,14 +174,6 @@ func (s *Server) handle(conn net.Conn, digest string) {
 		refuse(reasonRefused, fmt.Errorf("user %s may not start helpers", user))
 		return
 	}
-
-	_ = conn.SetReadDeadline(time.Now().Add(requestTimeout))
-	var req request
-	if err := json.NewDecoder(io.LimitReader(conn, maxRequest)).Decode(&req); err != nil {
-		refuse(reasonRefused, fmt.Errorf("bad request: %w", err))
-		return
-	}
-	_ = conn.SetReadDeadline(time.Time{})
 	if len(req.Args) == 0 || !slices.Contains(s.Commands, req.Args[0]) {
 		refuse(reasonRefused, errors.New("the helper's arguments do not begin with a command the service allows"))
 		return
