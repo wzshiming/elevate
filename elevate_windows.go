@@ -206,8 +206,8 @@ func shellExecuteInfoFor(exe string, args []string, o options) (shellExecuteInfo
 	return info, nil
 }
 
-// Launch asks for exe to be run with args elevated, adjusted by opts, and returns at once, or returns ctx.Err() without prompting when ctx is already done; the returned Proc's Wait reports whether the user approved the UAC prompt, which ctx cannot take down once shown, and how the process ended. It hands the shell the absolute path of exe, found in the caller's PATH when exe is a bare name.
-func Launch(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
+// prompt asks for exe to be run with args elevated, adjusted by opts, and returns at once, or returns ctx.Err() without prompting when ctx is already done; the returned Proc's Wait reports whether the user approved the UAC prompt, which ctx cannot take down once shown, and how the process ended. It hands the shell the absolute path of exe, found in the caller's PATH when exe is a bare name.
+func prompt(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
