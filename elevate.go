@@ -1,12 +1,16 @@
 // Package elevate runs a privileged helper: IsElevated reports whether the process already has administrator privileges, Launch otherwise starts the helper behind the system's administrator prompt, and Proc.Wait reports how it ended.
 //
+// A program that keeps a service running with administrator privileges, as package github.com/wzshiming/elevate/broker serves, can have Launch start its helpers through that service without the prompt: see SetBroker.
+//
 // A helper that talks to the process that launched it can connect back with package github.com/wzshiming/elevate/connect;
 // package github.com/wzshiming/elevate/helper launches the program's own executable as such a helper and waits for it to connect.
 package elevate
 
 import (
+	"context"
 	"errors"
 	"strconv"
+	"sync/atomic"
 )
 
 // ErrDenied reports that the user declined the administrator prompt.
@@ -68,4 +72,41 @@ func WithParentWindow(hwnd uintptr) Option {
 // WithVisibleWindow starts the helper with its window shown on windows, where Launch otherwise hides it; a helper with a user interface of its own needs this. It has no effect on other systems.
 func WithVisibleWindow() Option {
 	return func(o *options) { o.visibleWindow = true }
+}
+
+// Broker starts exe with args with administrator privileges without the system's prompt, as a service that has them does for the processes it trusts.
+// It returns an error when it cannot start them, which makes Launch put up the prompt instead; Proc.Wait reports how a helper it started ended, as for one Launch started behind the prompt.
+type Broker func(ctx context.Context, exe string, args []string) (Proc, error)
+
+// broker is what SetBroker set last, nil for none.
+var broker atomic.Pointer[Broker]
+
+// SetBroker makes Launch try b before the prompt; nil, as at the start, makes Launch put up the prompt alone. It is safe to call while Launch runs.
+func SetBroker(b Broker) {
+	if b == nil {
+		broker.Store(nil)
+		return
+	}
+	broker.Store(&b)
+}
+
+// Launch starts exe with args with administrator privileges, or returns ctx.Err() without starting anything when ctx is already done.
+// With a Broker set by SetBroker, the Broker starts them, without a prompt; when it cannot, or with none, they start behind the system's administrator prompt, adjusted by opts:
+// on darwin an osascript prompt, on linux and freebsd pkexec's, and on windows UAC's, each of which hands the launcher the absolute path of exe, found in the caller's PATH when exe is a bare name, and fails without prompting when no such file exists.
+// On darwin, linux and freebsd, where the launcher itself is not installed it returns an error wrapping errors.ErrUnsupported, and a pkexec that is installed but finds nobody to put the prompt to reports the same from Wait;
+// on windows it returns at once, and Wait reports whether the user approved the UAC prompt, which ctx cannot take down once shown. Other systems have no prompt, and report errors.ErrUnsupported.
+func Launch(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if b := broker.Load(); b != nil {
+		p, err := (*b)(ctx, exe, args)
+		if err == nil {
+			return p, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return prompt(ctx, exe, args, opts...)
 }
