@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/wzshiming/elevate/internal/acl"
 )
 
 // sioAFUnixGetPeerPID is SIO_AF_UNIX_GETPEERPID, which x/sys/windows lacks: the ID of the process at the other end of a Unix socket.
@@ -31,15 +33,7 @@ func (s *Server) Listen(path string) (net.Listener, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("broker: %w", err)
 	}
-	sd, err := windows.SecurityDescriptorFromString(sddl)
-	if err != nil {
-		return nil, fmt.Errorf("broker: %w", err)
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		return nil, fmt.Errorf("broker: %w", err)
-	}
-	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+	if err := acl.Restrict(dir, sddl); err != nil {
 		return nil, fmt.Errorf("broker: restrict %s: %w", dir, err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

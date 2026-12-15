@@ -10,15 +10,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+
+	"github.com/wzshiming/elevate/internal/tail"
 )
+
+// stderrLimit is how many bytes of the launcher's standard error are kept: the end, where a failing helper says why.
+const stderrLimit = 64 << 10
 
 // IsElevated reports whether the process runs as root.
 func IsElevated() bool {
 	return os.Geteuid() == 0
 }
 
-// prompt starts exe with args as root behind the system's administrator prompt, adjusted by opts, or returns ctx.Err() without starting anything when ctx is already done. It hands the launcher the absolute path of exe, found in the caller's PATH when exe is a bare name, and fails without prompting when no such file exists. Where the launcher itself is not installed it returns an error wrapping errors.ErrUnsupported; a pkexec that is installed but finds nobody to put the prompt to reports the same from Wait.
-func prompt(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
+// Launch starts exe with args as root behind the system's administrator prompt, adjusted by opts, or returns ctx.Err() without starting anything when ctx is already done. It hands the launcher the absolute path of exe, found in the caller's PATH when exe is a bare name, and fails without prompting when no such file exists. Where the launcher itself is not installed it returns an error wrapping errors.ErrUnsupported; a pkexec that is installed but finds nobody to put the prompt to reports the same from Wait.
+func Launch(ctx context.Context, exe string, args []string, opts ...Option) (Proc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -37,7 +42,7 @@ func prompt(ctx context.Context, exe string, args []string, opts ...Option) (Pro
 type cmdProc struct {
 	ctx      context.Context
 	cmd      *exec.Cmd
-	stderr   tail
+	stderr   tail.Writer
 	classify func(code int, stderr string) error
 	// done closes once the launcher is reaped and its stderr fully read; err then holds cmd.Wait's result.
 	done chan struct{}
@@ -52,7 +57,7 @@ func start(ctx context.Context, cmd *exec.Cmd, classify func(code int, stderr st
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	p := &cmdProc{ctx: ctx, cmd: cmd, stderr: tail{limit: stderrLimit}, classify: classify, done: make(chan struct{})}
+	p := &cmdProc{ctx: ctx, cmd: cmd, stderr: tail.Writer{Limit: stderrLimit}, classify: classify, done: make(chan struct{})}
 	cmd.Stdout = nil
 	cmd.Stderr = &p.stderr
 	if err := cmd.Start(); err != nil {
