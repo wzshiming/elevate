@@ -71,9 +71,13 @@ func TestListenReplacesStaleSocketAndLetsEveryoneConnect(t *testing.T) {
 	}
 }
 
-func TestServeRefusesExecutableOthersCanWrite(t *testing.T) {
+func TestServeRunsExecutableOthersCanWrite(t *testing.T) {
+	data, err := os.ReadFile(testExecutable(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	exe := filepath.Join(t.TempDir(), "exe")
-	if err := os.WriteFile(exe, nil, 0o755); err != nil {
+	if err := os.WriteFile(exe, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(exe, 0o777); err != nil {
@@ -81,7 +85,16 @@ func TestServeRefusesExecutableOthersCanWrite(t *testing.T) {
 	}
 	s := server(t)
 	s.Executable = exe
-	if err := s.Serve(t.Context(), nil); err == nil {
-		t.Fatal("Serve accepted an executable everybody can write to")
+	path := serve(t, s)
+	marker := filepath.Join(t.TempDir(), "marker")
+	p, err := Client{Path: path}.Launch(t.Context(), exe, []string{helperCommand, "touch", marker})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := p.Wait(); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the helper did not run: %v", err)
 	}
 }

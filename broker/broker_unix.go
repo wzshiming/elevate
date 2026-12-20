@@ -39,7 +39,7 @@ func (s *Server) Listen(path string) (net.Listener, error) {
 	return ln, nil
 }
 
-// checkOwned fails unless the file at path belongs to the user this process runs as and nobody else can write to it.
+// checkOwned fails unless the directory at path belongs to the user this process runs as and nobody else can write to it.
 func checkOwned(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {

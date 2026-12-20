@@ -1,17 +1,20 @@
 // Package broker starts helpers with administrator privileges without the system's prompt: a Server, run by a service
-// that has them, starts its own copy of a program for the users it trusts, and a Client asks it to.
+// that has them, starts a program for the users it trusts, and a Client asks it to.
 //
-// A program installs the service once, behind the prompt, with a copy of its own executable in a directory that only
-// administrators can write to, and has the service run Server.Serve on a socket there. From then on the program can
+// A program installs the service once, behind the prompt, and has the service run Server.Serve on a socket in a
+// directory that only administrators can write to. The Server runs the executable it is given as it is, wherever it is:
+// it does not check who may write to it, so whoever can replace it can have the service run anything with the
+// service's privileges. A program that wants to keep that from its users installs the service with a copy of its
+// executable in a directory that only administrators can write to. From then on the program can
 // launch its helpers with
 //
 //	elevate.Fallback(broker.Client{Path: socket}.Launch, elevate.Prompt())
 //
 // in place of elevate.Launch, as the Launch of helper.Launcher: each helper starts through the service, and behind the
 // prompt when the service cannot start it, as when it is not installed, or when the program is not the same build as the
-// copy the service runs: the Client sends the SHA-256 digest of the executable it asks for, and the Server refuses one
+// executable the service runs: the Client sends the SHA-256 digest of the executable it asks for, and the Server refuses one
 // that differs from its own, so that a program updated without the service puts up the prompt rather than run the older
-// helper. The Server never runs anything but its own copy, with arguments that begin with one of its Commands.
+// helper. The Server never runs anything but its executable, with arguments that begin with one of its Commands.
 //
 // The socket is a Unix socket, which windows has from Windows 10 1803 and Windows Server 2019 on. The Server lets in only
 // the Users it lists: on Unix it checks the user ID of the process at the other end of each connection, and on windows
@@ -81,8 +84,9 @@ type reply struct {
 
 // Server starts Executable for the Users it trusts, with arguments that begin with one of Commands.
 type Server struct {
-	// Executable is the absolute path of the program the Server runs. On Unix it has to belong to the user the Server
-	// runs as and be writable by nobody else, as must the directory of the socket the Server listens on.
+	// Executable is the absolute path of the program the Server runs. The Server does not check who may write to it:
+	// whoever can runs what they put there with the Server's privileges. On Unix the directory of the socket the Server
+	// listens on has to belong to the user the Server runs as and be writable by nobody else.
 	Executable string
 	// Commands are what the arguments of a helper may begin with.
 	Commands []string
@@ -96,9 +100,6 @@ type Server struct {
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	if !filepath.IsAbs(s.Executable) {
 		return fmt.Errorf("broker: the executable %q is not an absolute path", s.Executable)
-	}
-	if err := checkOwned(s.Executable); err != nil {
-		return err
 	}
 	digest, err := fileDigest(s.Executable)
 	if err != nil {
