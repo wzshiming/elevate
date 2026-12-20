@@ -46,9 +46,6 @@ func (s *Server) Listen(path string) (net.Listener, error) {
 	return ln, nil
 }
 
-// checkOwned does nothing on windows, where who may write to the executable is up to the access list of its directory.
-func checkOwned(string) error { return nil }
-
 // peerUser returns the SID of the account of the process at the other end of conn.
 func peerUser(conn net.Conn) (string, error) {
 	uc, ok := conn.(*net.UnixConn)
