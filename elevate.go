@@ -1,9 +1,6 @@
 // Package elevate runs a privileged helper: IsElevated reports whether the process already has administrator privileges, Launch otherwise starts the helper behind the system's administrator prompt, and Proc.Wait reports how it ended.
 //
-// A program that keeps a service running with administrator privileges, as package github.com/wzshiming/elevate/broker serves, can start its helpers through that service without the prompt instead: see Launcher and Fallback.
-//
-// A helper that talks to the process that launched it can connect back with package github.com/wzshiming/elevate/connect;
-// package github.com/wzshiming/elevate/helper launches the program's own executable as such a helper and waits for it to connect.
+// A program that has another way to start its helpers with administrator privileges, as a service of its own that runs with them, can put it before the prompt: see Launcher and Fallback.
 package elevate
 
 import (
@@ -73,9 +70,7 @@ func WithVisibleWindow() Option {
 	return func(o *options) { o.visibleWindow = true }
 }
 
-// Launcher starts exe with args with administrator privileges, as Launch does; the Launch fields of helper.Launcher, and of
-// the packages that launch their helpers with it, take one. Prompt is the one Launch is, broker.Client.Launch of package
-// github.com/wzshiming/elevate/broker one that asks a service with the privileges instead, and Fallback chains them.
+// Launcher starts exe with args with administrator privileges, as Launch does. Prompt is the one Launch is, and Fallback chains two.
 type Launcher func(ctx context.Context, exe string, args []string) (Proc, error)
 
 // Prompt returns the Launcher that starts the helper behind the system's administrator prompt, adjusted by opts: Launch.
@@ -86,8 +81,8 @@ func Prompt(opts ...Option) Launcher {
 }
 
 // Fallback returns a Launcher that starts the helper with first, and with then when first fails, unless ctx is done by
-// then: as Fallback(broker.Client{Path: socket}.Launch, Prompt()) asks a service first and puts up the prompt when the
-// service cannot start the helper. A nil first is skipped.
+// then: a first that asks a service of the program, and Prompt() to put up the prompt when that cannot start the helper.
+// A nil first is skipped.
 func Fallback(first, then Launcher) Launcher {
 	return func(ctx context.Context, exe string, args []string) (Proc, error) {
 		if err := ctx.Err(); err != nil {
